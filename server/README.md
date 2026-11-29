@@ -549,35 +549,52 @@ union of its kind, its roles (`HOD`, `OFFICE`, `AUDITOR`, `ADMIN`) and its CR ap
 | sign in on the phone | ✓ | ✓                                                                                                      | ✓ | ✓ | ✓ | ✓ |
 | sign in on the web console | — | ✓                                                                                                      | ✓ | ✓ | ✓ | ✓ |
 | take and edit a register | courses they represent | their courses                                                                                          | the department's | — | — | ✓ |
-| read students | their courses' rolls | the rolls of their department's courses, and every student with their department as major, minor or OE | the department's | all | all | all |
+| read students | their courses' rolls | the rolls of their courses, and every student with their department as major, minor or OE | the department's | all | all | all |
 | add or correct students and enrolments | — | their own department                                                                                   | the department's | ✓ | — | ✓ |
 | remove students | — | —                                                                                                      | the department's | ✓ | — | ✓ |
 | add or correct a professor | — | —                                                                                                      | — | ✓ | — | ✓ |
 | read professors | those teaching their courses | their own department's, and those teaching courses they read                                           | the same, and the departments they head | all | all | all |
-| add a course | — | for their own department                                                                               | the department's | ✓ | — | ✓ |
+| add a course | — | — | the department's | ✓ | — | ✓ |
 | remove a course | — | —                                                                                                      | the department's | ✓ | — | ✓ |
-| edit or discontinue a course, change who teaches it | — | every course their department offers                                                                   | the department's | ✓ | — | ✓ |
+| edit or discontinue a course, change who teaches it | — | the courses they coordinate or teach, without moving one to another department; only the coordinator changes the coordinator or removes an instructor or a batch link | the department's | ✓ | — | ✓ |
 | add, change or withdraw an IKS or VEC course | — | —                                                                                                      | — | — | — | ✓ |
 | open a new academic session | — | —                                                                                                      | — | — | — | ✓ |
 | correct or remove a session | — | —                                                                                                      | — | ✓ | — | ✓ |
-| create, edit, delete batches; link them to courses | — | their own department's                                                                                 | their own department's | — | — | ✓ |
+| create, edit, delete batches; link them to courses | — | their own department's, linked only to courses they coordinate or teach | their own department's | — | — | ✓ |
 | rename a batch and change its members | — | their own department's, and those serving only courses they coordinate                                 | the same | — | — | ✓ |
 | read batches | those linked to their courses | their own department's, and those their courses use                                                    | the department's, and those their courses use | all | all | all |
-| import students (CSV) | — | their own department                                                                                   | the department's | ✓ | — | ✓ |
+| import students (CSV) | — | — | the department's | ✓ | — | ✓ |
 | import attendance (CSV) | — | their courses                                                                                          | the department's | — | — | ✓ |
-| appoint a CR | — | courses their department offers                                                                        | the department's | — | — | ✓ |
+| appoint a CR | — | courses they teach | the department's | — | — | ✓ |
 | create accounts, grant or revoke roles | — | —                                                                                                      | — | — | — | ✓ |
 | import or export a backup (.siesbak) | — | —                                                                                                      | — | — | — | ✓ |
-| read the audit trail | their own actions | their department's teaching                                                                            | their department's | their own actions | all | all |
-| read courses, their lectures and registers | courses they represent | every course their department offers                                                                   | the department's | all | all | all |
-| export a register | courses they represent | every course their department offers                                                                   | the department's | all | all | all |
+| read the audit trail | their own actions | their own actions, and their courses' | their department's | their own actions | all | all |
+| read courses, their lectures and registers | courses they represent | the courses they coordinate or teach | the department's | all | all | all |
+| export a register | courses they represent | the courses they coordinate or teach | the department's | all | all | all |
 
-- **A professor reads their whole department's teaching** (V53): every course it offers, who
-  teaches it, its batches, its lectures and their registers, in every session. They may also
-  edit those courses (V54): the details, the coordinator, who teaches them, discontinuing them,
-  and the batches of an OE, AEC, IKS or VEC. They may add courses to their department too,
-  with any coordinator (V55), but not remove one or move one to another department. The registers stay with the course's instructors and the head, and the
-  phone shows them read-only to everybody else.
+- **A professor keeps to their own courses** (V68): the ones they coordinate or teach. They read
+  those courses, their lectures and registers, export them, edit them and appoint their CRs, and
+  read the audit trail about them. They add no course and remove none, and do not move one to
+  another department. V53 to V56 had widened all of this to the whole department; V68 took it
+  back. A CR appointed by a department's professor under V56 (`DEPARTMENT`) stays appointed until
+  the course's instructors, head or an administrator end it.
+- **A course is run by its coordinator** (V69). A co-instructor edits the course's details and
+  adds instructors and batches; changing the coordinator and removing an instructor or a batch
+  link are for the coordinator, the head, the office and an administrator.
+- **A head's students go into their own department's batches.** A head may take their student
+  out of any batch, which removing the student needs, but adds members only to batches they
+  keep (V69).
+- **A lecture is taken for a batch its course is linked to** (V69). A lecture already on record
+  keeps its batch if the batch is unlinked later, and a backup import keeps what the phone had.
+- **A revoked device stays revoked.** An account revokes its own phones; only an administrator
+  undoes a revocation (V69).
+- **A student is removed whole or not at all.** A phone sends a student's marks, memberships,
+  enrolments and record as separate rows, and the server applies them together: if any is
+  refused, none is made, so a student is never left on the server without marks that were
+  deleted (R28).
+- **Only a head imports a roster.** A professor who is not a head may still add and correct their
+  own department's students one at a time (V27), but the CSV import is for heads, the office and
+  administrators (V68).
 - **A student account can do nothing until someone appoints it CR** of a course
   (`attendance_delegate`). Appointments are per course and per session.
 - **A mark may only name a student the account can already see** (V59). Whoever reads a mark

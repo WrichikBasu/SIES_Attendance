@@ -272,12 +272,20 @@ public final class SyncClient {
 	 * @param appoints     the courses this account may appoint a class representative for, or
 	 *                     null when the server did not say
 	 * @param readsOnly    the courses this account reads because its department offers them
-	 *                     and may not change (V53), or null when the server did not say
+	 *                     and may not change (V53), or null when the server did not say. Empty
+	 *                     from a server at V68 or later
+	 * @param teaches      the courses this account coordinates or teaches (V68), which are the
+	 *                     ones a professor who is not a head may edit, or null when the server
+	 *                     did not say
+	 * @param coordinates  the courses this account coordinates (V69), whose coordinator,
+	 *                     instructors and batch links a professor who is not a head may also
+	 *                     change and remove, or null when the server did not say
 	 */
 	public record Me(boolean mayKeepARoll, @Nullable List<Long> represents,
 	                 @Nullable List<String> roles, @Nullable List<String> importDepartments,
 	                 @Nullable List<String> batchDepartments, @Nullable List<Long> appoints,
-	                 @Nullable List<Long> coordinatedBatches, @Nullable List<Long> readsOnly) {
+	                 @Nullable List<Long> coordinatedBatches, @Nullable List<Long> readsOnly,
+	                 @Nullable List<Long> teaches, @Nullable List<Long> coordinates) {
 	}
 
 	/**
@@ -328,7 +336,11 @@ public final class SyncClient {
 				SyncJson.courseIdsIn(body, "appoints"), coordinatedBatches,
 				// Null from a server older than V53, whose professors read no course they
 				// may not change.
-				SyncJson.courseIdsIn(body, "readsOnly"));
+				SyncJson.courseIdsIn(body, "readsOnly"),
+				// Null from a server older than V68.
+				SyncJson.courseIdsIn(body, "teaches"),
+				// Null from a server older than V69.
+				SyncJson.courseIdsIn(body, "coordinates"));
 	}
 
 	/**

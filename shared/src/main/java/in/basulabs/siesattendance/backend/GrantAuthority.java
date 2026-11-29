@@ -34,7 +34,10 @@ public enum GrantAuthority {
 	/** An administrator, anywhere in the college. */
 	ADMIN("Administrator"),
 
-	/** A professor of the department that offers the course (V56). */
+	/**
+	 * A professor of the department that offers the course (V56). No new appointment is made in
+	 * this capacity since V68; it stays for the ones that were, and an enum here only grows.
+	 */
 	DEPARTMENT("Professor of the department");
 
 	@NonNull

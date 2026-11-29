@@ -571,6 +571,8 @@ public class AttendanceViewModel extends AndroidViewModel {
 				DeviceIdentity.recordAppoints(getApplication(), null);
 				DeviceIdentity.recordCoordinatedBatches(getApplication(), null);
 				DeviceIdentity.recordReadsOnly(getApplication(), null);
+				DeviceIdentity.recordTeaches(getApplication(), null);
+				DeviceIdentity.recordCoordinates(getApplication(), null);
 
 				// What the server will let this account change, and which courses a class
 				// representative may mark. Asked here rather than guessed from the account
@@ -790,14 +792,21 @@ public class AttendanceViewModel extends AndroidViewModel {
 	public boolean mayEditCourse(@NonNull EntityCourse course) {
 		return Permissions.mayEditCourse(DeviceIdentity.accountKind(getApplication()),
 				may(Permissions.Capability.COURSES), DeviceIdentity.roles(getApplication()),
-				DeviceIdentity.batchDepartments(getApplication()), course);
+				DeviceIdentity.teaches(getApplication()), course);
+	}
+
+	/**
+	 * Whether this account may change that course's coordinator and remove its instructors and
+	 * batches, rather than only add to them; see {@link Permissions#mayRunCourse}.
+	 */
+	public boolean mayRunCourse(@NonNull EntityCourse course) {
+		return Permissions.mayRunCourse(may(Permissions.Capability.COURSES),
+				DeviceIdentity.coordinates(getApplication()), course);
 	}
 
 	/** Whether to offer adding a course; see {@link Permissions#mayAddCourse}. */
 	public boolean mayAddCourse() {
-		return Permissions.mayAddCourse(DeviceIdentity.accountKind(getApplication()),
-				may(Permissions.Capability.COURSES),
-				DeviceIdentity.batchDepartments(getApplication()));
+		return Permissions.mayAddCourse(may(Permissions.Capability.COURSES));
 	}
 
 	/**
@@ -957,6 +966,14 @@ public class AttendanceViewModel extends AndroidViewModel {
 				? getApplication().getString(R.string.not_permitted_batch_unplaced)
 				: getApplication().getString(R.string.not_permitted_batch,
 				batch.department.toString()));
+	}
+
+	/**
+	 * Why a co-instructor cannot take an instructor or a batch off the course they teach: that
+	 * is for whoever runs it (V69).
+	 */
+	public void sayCoordinatorRemoves() {
+		toastMessage.setValue(getApplication().getString(R.string.not_permitted_course_removal));
 	}
 
 	/** Why a control is missing, for a screen that has to say something. */

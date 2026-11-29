@@ -3,7 +3,6 @@ package in.basulabs.siesattendance.server.web;
 import androidx.annotation.NonNull;
 
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -78,31 +77,24 @@ public final class RosterController {
 	@PostMapping(consumes = {"text/csv", "text/plain", "application/octet-stream"})
 	@NonNull
 	public RosterResponse load(@RequestParam("year") int academicYear,
-	                           @RequestBody @NonNull String csv,
-	                           @NonNull HttpServletRequest http) throws SQLException {
+	                           @NonNull HttpServletRequest http)
+			throws SQLException, IOException {
 
 		RequestActor actor = RequestActor.of(http);
 
-		if (csv.isBlank()) {
-			throw new ApiException(400, "empty_file", "The request body held no CSV.");
-		}
-
-		// A roster of four hundred students is about forty kilobytes. This is not a defence
-		// against somebody posting a gigabyte -- by the time this runs the body has already
-		// been read into memory, and the only place that can really be stopped is the proxy in
-		// front. It is a defence against spending ten minutes parsing something that cannot be
-		// a roster.
-		if (csv.length() > MAX_CSV_CHARACTERS) {
-			throw new ApiException(413, "too_large",
-					"That is larger than a roster: " + csv.length() + " characters.");
-		}
+		// A roster of four hundred students is about forty kilobytes. Read with a ceiling
+		// rather than whole and then measured: a hundred megabytes read whole was the heap
+		// running out and a 500 (R2). See CsvBody.
+		String csv = CsvBody.read(http, MAX_CSV_CHARACTERS,
+				"That is larger than a roster: more than " + MAX_CSV_CHARACTERS
+						+ " characters.");
 
 		return database.inTransaction(actor, connection -> {
 
 			if (!mayImportRoster(connection)) {
 				throw new ApiException(403, "not_allowed",
-						"Loading a roster is for professors, heads of department, the office "
-								+ "and administrators.");
+						"Loading a roster is for heads of department, the office and "
+								+ "administrators.");
 			}
 
 			// Said once, before any row: without it every row fails on its own, on the

@@ -430,7 +430,7 @@ public class FragmentStudents extends Fragment {
 		// one at a time.
 		View importCsv = view.findViewById(R.id.btnImportCsv);
 
-		// A professor and up; see Permissions.Capability.IMPORT_STUDENTS.
+		// A head, the office or an administrator; see Permissions.Capability.IMPORT_STUDENTS.
 		if (!viewModel.may(Permissions.Capability.IMPORT_STUDENTS)) {
 			importCsv.setVisibility(View.GONE);
 		}

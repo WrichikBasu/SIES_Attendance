@@ -59,11 +59,18 @@ public final class MeController {
 	 *                          answer and the page says so rather than offering an empty table
 	 * @param appoints          the courses this caller may appoint a class representative
 	 *                          for, so the phone offers the roll on those and no others
-	 * @param readsOnly         the courses of this caller's department whose registers they
-	 *                          read (V53) and may not change, because they neither teach the
-	 *                          course nor head the department. The phone shows those
-	 *                          lectures and registers without offering edits the server would
-	 *                          refuse. The course itself they may still edit (V54)
+	 * @param readsOnly         always empty since V68, which took back the department's courses
+	 *                          a professor read without teaching them (V53). Still sent, and
+	 *                          sent empty, so that a phone which recorded the old list
+	 *                          replaces it rather than keeping it: a phone keeps its last
+	 *                          answer for any field the server leaves out
+	 * @param teaches           the courses this caller coordinates or teaches, which are the
+	 *                          ones a professor who is not a head may edit (V68). The phone
+	 *                          offers the course editor on those and no others
+	 * @param coordinates       the courses this caller coordinates, which are the ones whose
+	 *                          coordinator, instructors and batch links a professor who is not
+	 *                          a head may also change and remove (V69). A co-instructor edits
+	 *                          the rest of the course and only adds to those
 	 */
 	public record Who(long accountId, @NonNull String kind, @NonNull String displayName,
 	                  boolean mustRotate, boolean mayManageAccounts, boolean mayKeepARoll,
@@ -71,12 +78,14 @@ public final class MeController {
 	                  @NonNull List<Delegates.Delegation> represents,
 	                  @NonNull Imports imports, @NonNull Batches batches,
 	                  @NonNull List<Appointable> appoints,
-	                  @NonNull List<ReadOnly> readsOnly) {
+	                  @NonNull List<ReadOnly> readsOnly,
+	                  @NonNull List<CourseKey> teaches,
+	                  @NonNull List<CourseKey> coordinates) {
 	}
 
 	/**
-	 * One course of the caller's department whose registers they read and may not change
-	 * (V53).
+	 * One course the caller read and might not change (V53). None since V68; see
+	 * {@link Who#readsOnly}.
 	 *
 	 * @param courseId a key, as digits in a string like every key on this wire
 	 */
@@ -84,9 +93,17 @@ public final class MeController {
 	}
 
 	/**
+	 * One course in {@link Who#teaches} or {@link Who#coordinates}.
+	 *
+	 * @param courseId a key, as digits in a string like every key on this wire
+	 */
+	public record CourseKey(@NonNull String courseId) {
+	}
+
+	/**
 	 * One course this account may appoint a representative for, asked the way
-	 * {@code Delegates.capacityFor} asks it: one they teach, one their department offers (V56),
-	 * or any for an administrator. Discontinued courses are left out, as the console's
+	 * {@code Delegates.capacityFor} asks it: one they teach, one of a department they head, or
+	 * any for an administrator. Discontinued courses are left out, as the console's
 	 * picker leaves them out.
 	 *
 	 * @param courseId a key, as digits in a string like every key on this wire
@@ -205,31 +222,32 @@ public final class MeController {
 					roles, represents, imports,
 					new Batches(asked(connection, "SELECT actor_has_role('ADMIN')"),
 							ownDepartment(connection), coordinates(connection)),
-					appoints(connection), readsOnly(connection));
+					appoints(connection), List.of(),
+					courses(connection, "prof_id = current_prof_id() "
+							+ "OR actor_instructs(course_id)"),
+					courses(connection, "prof_id = current_prof_id()"));
 		});
 	}
 
 	/**
-	 * See {@link ReadOnly}: the department's courses this caller neither teaches nor heads, which
-	 * is who the lecture and attendance policies let take and correct a register (V6). Empty for
-	 * anybody who is not a professor.
+	 * The courses of this caller's that match {@code which}, for {@link Who#teaches} and
+	 * {@link Who#coordinates}. Empty for anybody who is not a professor. {@code which} is
+	 * always one of the two constants above, never anything a caller sent.
 	 */
 	@NonNull
-	private static List<ReadOnly> readsOnly(@NonNull java.sql.Connection connection)
-			throws SQLException {
+	private static List<CourseKey> courses(@NonNull java.sql.Connection connection,
+	                                       @NonNull String which) throws SQLException {
 
-		List<ReadOnly> courses = new ArrayList<>();
+		List<CourseKey> courses = new ArrayList<>();
 
 		try (PreparedStatement statement = connection.prepareStatement(
 				"SELECT course_id FROM courses "
-						+ "WHERE actor_reads_department_of(offering_department) "
-						+ "  AND NOT actor_instructs(course_id) "
-						+ "  AND NOT actor_heads(offering_department) "
+						+ "WHERE current_prof_id() IS NOT NULL AND (" + which + ") "
 						+ "ORDER BY course_id");
 		     ResultSet results = statement.executeQuery()) {
 
 			while (results.next()) {
-				courses.add(new ReadOnly(Long.toString(results.getLong(1))));
+				courses.add(new CourseKey(Long.toString(results.getLong(1))));
 			}
 		}
 		return courses;
@@ -246,7 +264,6 @@ public final class MeController {
 				"SELECT course_id FROM courses WHERE date_discontinued IS NULL "
 						+ "  AND (actor_instructs(course_id) "
 						+ "       OR actor_heads(offering_department) "
-						+ "       OR actor_reads_department_of(offering_department) "
 						+ "       OR actor_has_role('ADMIN')) "
 						+ "ORDER BY course_id");
 		     ResultSet results = statement.executeQuery()) {

@@ -448,15 +448,15 @@ class RowLevelSecurityTest {
 
 		try (Connection as = postgres.actingAs(accountHeadCs, PROF_HEAD_CS, null)) {
 
-			// Both Computer Science lectures: the 2025-26 one through the HOD grant, and the
-			// 2026-27 one only to read, as any professor of the department reads it (V53).
-			// The headship names a session too, so it does not reach 2026-27.
+			// The 2025-26 Computer Science lecture, through the HOD grant. The headship names
+			// a session, so it does not reach the 2026-27 one; and since V68 being a professor
+			// of the department does not either.
 			assertEquals(1, count(as,
 					"SELECT count(*) FROM lectures WHERE course_id = " + COURSE_CS
 							+ " AND lecture_id = " + LECTURE_CS));
-			assertEquals(1, count(as,
+			assertEquals(0, count(as,
 					"SELECT count(*) FROM lectures WHERE lecture_id = " + LECTURE_CS_NEXT),
-					"a professor of the department reads every session's lectures");
+					"a professor of the department does not read a course they do not teach");
 			assertEquals(0, update(as,
 					"UPDATE lectures SET notes = 'x' WHERE lecture_id = " + LECTURE_CS_NEXT),
 					"a headship for 2025-26 does not extend into 2026-27");
@@ -792,13 +792,19 @@ class RowLevelSecurityTest {
 							+ "nothing -- which is the quiet form of a refusal and why the "
 							+ "read side is tested separately");
 
-			// A new course of their own, which is what the app lets a professor do. The
-			// coordinator column is what says it is theirs at the moment of the insert:
-			// course_instructor cannot exist yet.
-			execute(as, "INSERT INTO courses (course_id, prof_id, course_code, course_topic, "
-					+ "stream, offering_department, year, semester, course_type) VALUES "
-					+ "(3009, " + PROF_CS + ", 'CS-109', 'Practicals', 'BSc_unaided', "
-					+ "'COMPUTER_SCIENCE', 'FY', 1, 'MAJOR')");
+			// No new course, not even one they would coordinate (V68): adding one is a
+			// head's, the office's or an administrator's.
+			// Under a savepoint, so the refusal does not abort the transaction and leave the
+			// next statement failing for that reason instead of its own.
+			java.sql.Savepoint beforeAdding = as.setSavepoint();
+			SQLException added = assertThrows(SQLException.class, () -> execute(as,
+					"INSERT INTO courses (course_id, prof_id, course_code, course_topic, "
+							+ "stream, offering_department, year, semester, course_type) "
+							+ "VALUES (3009, " + PROF_CS + ", 'CS-109', 'Practicals', "
+							+ "'BSc_unaided', 'COMPUTER_SCIENCE', 'FY', 1, 'MAJOR')"),
+					"a professor who is not a head adds no course");
+			assertTrue(added.getMessage().contains("row-level security"), added.getMessage());
+			as.rollback(beforeAdding);
 
 			assertThrows(SQLException.class, () -> execute(as,
 							"INSERT INTO courses (course_id, prof_id, course_code, "
@@ -1100,8 +1106,11 @@ class RowLevelSecurityTest {
 	@Test
 	void aProfessorReadsTheirOwnDepartmentsBatches() throws Exception {
 
-		// One batch per department, and a Chemistry batch a CS lecture was taken with.
+		// One batch per department, and a Chemistry batch a CS lecture was taken with: history
+		// from before V69, which no longer lets a lecture name a batch its course does not
+		// take, so the check is off for the fixture.
 		postgres.asSuperuser("""
+				ALTER TABLE lectures DISABLE TRIGGER lectures_batch_is_the_courses;
 				INSERT INTO batch_desc (batch_id, batch_name, academic_year, department) VALUES
 				    (5030, 'CS A', 2025, 'COMPUTER_SCIENCE'),
 				    (5031, 'CH A', 2025, 'CHEMISTRY'),
@@ -1113,6 +1122,7 @@ class RowLevelSecurityTest {
 				    (lecture_id, course_id, batch_id, start_at, start_zone, end_at, end_zone) VALUES
 				    (4030, 3001, 5032, '2025-07-28 09:00:00+05:30', 'Asia/Kolkata',
 				     '2025-07-28 10:00:00+05:30', 'Asia/Kolkata');
+				ALTER TABLE lectures ENABLE TRIGGER lectures_batch_is_the_courses;
 				""");
 
 		String which = "SELECT string_agg(batch_id::text, ',' ORDER BY batch_id) FROM batch_desc "
@@ -1138,7 +1148,10 @@ class RowLevelSecurityTest {
 	void aBatchFromBeforeDepartmentsIsPlacedByWhatItIsFor() throws Exception {
 
 		// The same five cases as the phone's v12 to v13 step, BatchDepartmentMigrationTest.
+		// A lecture held for a batch its course does not take is history from before V69,
+		// so the check is off for the fixture.
 		postgres.asSuperuser("""
+				ALTER TABLE lectures DISABLE TRIGGER lectures_batch_is_the_courses;
 				INSERT INTO batch_desc (batch_id, batch_name, academic_year) VALUES
 				    (5020, 'Linked CS', 2025), (5021, 'Taught CH', 2025),
 				    (5022, 'Chemists', 2025), (5023, 'Both', 2025), (5024, 'Mixed', 2025);
@@ -1150,6 +1163,7 @@ class RowLevelSecurityTest {
 				    (lecture_id, course_id, batch_id, start_at, start_zone, end_at, end_zone) VALUES
 				    (4020, 3002, 5021, '2025-07-21 09:00:00+05:30', 'Asia/Kolkata',
 				     '2025-07-21 10:00:00+05:30', 'Asia/Kolkata');
+				ALTER TABLE lectures ENABLE TRIGGER lectures_batch_is_the_courses;
 				""");
 
 		assertEquals("COMPUTER_SCIENCE", text("SELECT batch_department_guess(5020)::text"),
@@ -1247,7 +1261,8 @@ class RowLevelSecurityTest {
 	void aCrSeesTheBatchesOfTheirCoursesAndNoOthers() throws Exception {
 
 		// 5001 is linked to CS-101, which the CR represents. 5002 is linked to nothing, and the
-		// CR is in it. 5003 is linked to nothing either, but a CS-101 lecture is held for it.
+		// CR is in it. 5003 is linked to nothing either, but a CS-101 lecture is held for it:
+		// history from before V69, so the check is off for the fixture.
 		postgres.asSuperuser("""
 				INSERT INTO batch_desc (batch_id, batch_name, academic_year) VALUES
 				    (5001, 'CS-101 practicals', 2025),
@@ -1257,7 +1272,9 @@ class RowLevelSecurityTest {
 				INSERT INTO batch_student_map (batch_id, student_id, academic_year) VALUES
 				    (5001, 2001, 2025),
 				    (5002, 2001, 2025);
+				ALTER TABLE lectures DISABLE TRIGGER lectures_batch_is_the_courses;
 				UPDATE lectures SET batch_id = 5003 WHERE lecture_id = 4001;
+				ALTER TABLE lectures ENABLE TRIGGER lectures_batch_is_the_courses;
 				""");
 
 		try (Connection as = postgres.actingAs(accountCr, null, STUDENT_CR)) {

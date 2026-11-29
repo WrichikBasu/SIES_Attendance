@@ -86,38 +86,55 @@ public class PermissionsTest {
 	}
 
 	@Test
-	public void aProfessorEditsTheirDepartmentsCoursesAndNoOthers() {
+	public void aProfessorEditsTheCoursesTheyTeachAndNoOthers() {
 
 		EntityCourse ours = course(3001, "CS-101");
 		ours.offeringDepartment = Department.COMPUTER_SCIENCE;
-		EntityCourse theirs = course(3002, "CH-101");
-		theirs.offeringDepartment = Department.CHEMISTRY;
-		Set<String> computerScience = Set.of(Department.COMPUTER_SCIENCE.name());
+		EntityCourse colleagues = course(3002, "CS-102");
+		colleagues.offeringDepartment = Department.COMPUTER_SCIENCE;
+		Set<Long> teaches = Set.of(3001L);
 
-		// V54: without keeping courses at large, by being a professor of the department.
+		// V68: without keeping courses at large, by teaching the course; a colleague's course
+		// in the same department is not theirs.
 		assertTrue(Permissions.mayEditCourse(AccountKind.PROFESSOR, false, Set.of(),
-				computerScience, ours));
+				teaches, ours));
 		assertFalse(Permissions.mayEditCourse(AccountKind.PROFESSOR, false, Set.of(),
-				computerScience, theirs));
+				teaches, colleagues));
+
+		// A server that never said leaves it to the server, which sends only their own.
+		assertTrue(Permissions.mayEditCourse(AccountKind.PROFESSOR, false, Set.of(),
+				null, colleagues));
+		assertFalse("never a student",
+				Permissions.mayEditCourse(AccountKind.STUDENT, false, Set.of(), null, ours));
 
 		// A head keeps courses, and still not an IKS course, which is an administrator's.
 		assertTrue(Permissions.mayEditCourse(AccountKind.PROFESSOR, true, Set.of("HOD"),
-				computerScience, theirs));
+				Set.of(), colleagues));
 		ours.courseType = CourseType.IKS;
 		assertFalse(Permissions.mayEditCourse(AccountKind.PROFESSOR, true, Set.of("HOD"),
-				computerScience, ours));
+				teaches, ours));
 	}
 
 	@Test
-	public void aProfessorIsOfferedAddingACourseForTheirDepartment() {
+	public void aCourseIsRunByItsCoordinatorAndNotByItsCoInstructors() {
 
-		Set<String> computerScience = Set.of(Department.COMPUTER_SCIENCE.name());
+		EntityCourse course = course(3001, "CS-101");
 
-		// V55: a professor without keeping courses at large, once /me said their department.
-		assertTrue(Permissions.mayAddCourse(AccountKind.PROFESSOR, false, computerScience));
-		assertFalse(Permissions.mayAddCourse(AccountKind.PROFESSOR, false, null));
-		assertFalse(Permissions.mayAddCourse(AccountKind.STUDENT, false, computerScience));
-		assertTrue(Permissions.mayAddCourse(AccountKind.STAFF, true, Set.of()));
+		// V69: the coordinator, and whoever keeps courses at large.
+		assertTrue(Permissions.mayRunCourse(false, Set.of(3001L), course));
+		assertFalse("a co-instructor", Permissions.mayRunCourse(false, Set.of(), course));
+		assertTrue("a head", Permissions.mayRunCourse(true, Set.of(), course));
+
+		// A server that never said leaves it to the server.
+		assertTrue(Permissions.mayRunCourse(false, null, course));
+	}
+
+	@Test
+	public void onlyWhoeverKeepsCoursesIsOfferedAddingOne() {
+
+		// V68: a head, the office or an administrator; not a professor who is not a head.
+		assertTrue(Permissions.mayAddCourse(true));
+		assertFalse(Permissions.mayAddCourse(false));
 	}
 
 	@Test
@@ -382,12 +399,14 @@ public class PermissionsTest {
 	}
 
 	@Test
-	public void professorsAndUpImportStudentsAndStudentsDoNot() {
+	public void headsAndTheOfficeImportStudentsAndOthersDoNot() {
 
 		Permissions.Capability importing = Permissions.Capability.IMPORT_STUDENTS;
 
-		assertTrue("any professor, held to their own department row by row",
+		assertFalse("a professor who is not a head (V68)",
 				Permissions.may(AccountKind.PROFESSOR, false, importing));
+		assertTrue("a head, held to their departments row by row",
+				Permissions.may(AccountKind.PROFESSOR, true, importing));
 		assertTrue("the office", Permissions.may(AccountKind.STAFF, true, importing));
 		assertFalse("staff who keep no roll, such as an auditor",
 				Permissions.may(AccountKind.STAFF, false, importing));

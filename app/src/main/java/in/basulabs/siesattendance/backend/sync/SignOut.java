@@ -134,6 +134,8 @@ public final class SignOut {
 		DeviceIdentity.recordBatchDepartments(context, null);
 		DeviceIdentity.recordAppoints(context, null);
 		DeviceIdentity.recordReadsOnly(context, null);
+		DeviceIdentity.recordTeaches(context, null);
+		DeviceIdentity.recordCoordinates(context, null);
 		DeviceIdentity.recordCoordinatedBatches(context, null);
 		DeviceIdentity.recordLastRun(context, 0, 0);
 		DeviceIdentity.clearRefusals(context);

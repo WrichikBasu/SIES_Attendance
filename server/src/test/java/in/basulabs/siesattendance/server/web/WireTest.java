@@ -822,9 +822,25 @@ class WireTest {
 	}
 
 	@Test
-	void aProfessorLoadsTheirOwnDepartmentsStudentsAndNoOthers() throws Exception {
+	void aHeadLoadsTheirOwnDepartmentsStudentsAndNoOthers() throws Exception {
 
-		String professor = tokenFor("a.cs@sies.edu.in", "STAFF");
+		// V68: a professor who is not a head is not offered the roster import, and is refused
+		// it before any row is read. Attendance sheets are still theirs.
+		String plain = tokenFor("a.cs@sies.edu.in", "STAFF");
+
+		var plainImports = get("/me", plain, null).body().get("imports");
+		assertFalse(plainImports.get("students").booleanValue());
+		assertTrue(plainImports.get("attendance").booleanValue());
+
+		Reply turnedAway = postCsv("/roster?year=" + SESSION, """
+				rollNo,name,pronouns,email,year,stream,majorDept,semester
+				CS-FY-031,Not Loaded,they/them,,FY,BSc_unaided,COMPUTER_SCIENCE,1
+				""", plain);
+		assertEquals(403, turnedAway.status(), turnedAway::toString);
+		assertEquals("not_allowed", turnedAway.body().get("code").stringValue());
+		assertEquals(0, count("SELECT count(*) FROM student_year WHERE roll_no = 'CSFY031'"));
+
+		String professor = tokenFor("c.head@sies.edu.in", "STAFF");
 
 		var imports = get("/me", professor, null).body().get("imports");
 		assertTrue(imports.get("students").booleanValue());
@@ -1013,16 +1029,15 @@ class WireTest {
 	@Test
 	void aProfessorMayNotLoadAnotherDepartmentsRoster() throws Exception {
 
-		// V27: a professor's own department, and no other. A Chemistry professor loading a
-		// Computer Science roster has every row refused, with the reason.
+		// A Chemistry professor loading a Computer Science roster: since V68 refused outright,
+		// since only a head loads a roster at all.
 		Reply refused = postCsv("/roster?year=" + SESSION, """
 				rollNo,name,year,stream,majorDept
 				CS-FY-010,New Student,FY,BSc_unaided,COMPUTER_SCIENCE
 				""", tokenFor("b.chem@sies.edu.in", "STAFF"));
 
-		assertEquals(200, refused.status(), refused::toString);
-		assertEquals(0, refused.body().get("created").intValue());
-		assertEquals(1, refused.body().get("failed").intValue());
+		assertEquals(403, refused.status(), refused::toString);
+		assertEquals("not_allowed", refused.body().get("code").stringValue());
 
 		assertEquals(0, count("SELECT count(*) FROM student_year "
 				+ "WHERE roll_no = 'CSFY010'"), "and nothing was written");
@@ -2157,6 +2172,32 @@ class WireTest {
 	}
 
 	@Test
+	void aProfessorDoesNotReadTheTrailOfAColleaguesCourse() throws Exception {
+
+		// V68: a Computer Science professor who teaches nothing reads none of the department's
+		// teaching, which V18 had let them read. CS-101 is a.cs's.
+		postgres.asSuperuser("""
+				INSERT INTO professors (prof_id, name, email, department, designation) VALUES
+				    (1004, 'D CS', 'd.cs@sies.edu.in', 'COMPUTER_SCIENCE', 'Assistant Professor');
+				""");
+		account(AccountKind.PROFESSOR, 1004L, null, "d.cs@sies.edu.in");
+
+		Reply colleagues = get("/audit?limit=200", tokenFor("d.cs@sies.edu.in", "STAFF"), null);
+
+		assertEquals(200, colleagues.status(), colleagues::toString);
+
+		for (var entry : colleagues.body().get("entries")) {
+
+			String table = entry.get("tableName").isNull()
+					? "" : entry.get("tableName").stringValue();
+
+			assertFalse(table.equals("attendance") || table.equals("lectures")
+							|| table.equals("courses"),
+					"an entry about a course this professor does not teach: " + entry);
+		}
+	}
+
+	@Test
 	void everyEntryInTheTrailIsSaidInWords() throws Exception {
 
 		// The console shows these instead of an action, a table and a key. The names come
@@ -2575,30 +2616,26 @@ class WireTest {
 						+ ", " + accountHeadCs + ", 'HOD')"));
 		assertTrue(refused.getMessage().contains("cannot designate"), refused.getMessage());
 
-		// The head is a professor of Computer Science as well, and any professor of the
-		// department may appoint for its courses (V56), in every session. That is the
-		// capacity the appointment is made in, not the headship.
+		// Nor does the endpoint: being a professor of Computer Science no longer lets the
+		// head appoint for a course they neither teach nor head that session (V68, which
+		// took back V56's DEPARTMENT capacity).
 		Reply appointed = post("/courses/" + COURSE_CS + "/representatives", json(
 				"studentId", Long.toString(STUDENT_CR),
 				"academicYear", SESSION + 1), tokenFor("c.head@sies.edu.in", "STAFF"), null);
 
-		assertEquals(200, appointed.status(), appointed::toString);
-		assertEquals("DEPARTMENT", appointed.body().get("grantedAs").stringValue());
+		assertEquals(403, appointed.status(), appointed::toString);
 
-		// The administrator may too, because ADMIN is not scoped to a session at all.
-		post("/courses/" + COURSE_CS + "/representatives/revoke", json(
-				"studentId", Long.toString(STUDENT_CR),
-				"academicYear", SESSION + 1), admin, null);
+		// The administrator may, because ADMIN is not scoped to a session at all.
 		assertEquals(200, post("/courses/" + COURSE_CS + "/representatives", json(
 				"studentId", Long.toString(STUDENT_CR),
 				"academicYear", SESSION + 1), admin, null).status());
 	}
 
 	@Test
-	void aProfessorOfTheDepartmentAppointsForItsCoursesAndNoOthers() throws Exception {
+	void aProfessorOfTheDepartmentAppointsNoCRForACourseTheyDoNotTeach() throws Exception {
 
-		// V56: a Computer Science professor who neither teaches the course nor heads the
-		// department.
+		// A Computer Science professor who neither teaches the course nor heads the
+		// department. V56 let them appoint its CRs; V68 took that back.
 		postgres.asSuperuser("""
 				INSERT INTO professors (prof_id, name, email, department, designation) VALUES
 				    (1004, 'D CS', 'd.cs@sies.edu.in', 'COMPUTER_SCIENCE', 'Assistant Professor');
@@ -2606,19 +2643,22 @@ class WireTest {
 		account(AccountKind.PROFESSOR, 1004L, null, "d.cs@sies.edu.in");
 		String colleague = tokenFor("d.cs@sies.edu.in", "STAFF");
 
-		assertEquals(List.of(COURSE_CS), SyncJson.courseIdsIn(
-				get("/me", colleague, null).raw(), "appoints"), "their department's course");
+		assertEquals(List.of(), SyncJson.courseIdsIn(
+				get("/me", colleague, null).raw(), "appoints"), "not their department's course");
 
-		assertEquals(200, post("/courses/" + COURSE_CS + "/representatives/revoke", json(
+		assertEquals(403, post("/courses/" + COURSE_CS + "/representatives/revoke", json(
 				"studentId", Long.toString(STUDENT_CR),
-				"academicYear", SESSION), colleague, null).status(), "ending one");
+				"academicYear", SESSION), colleague, null).status(), "not ending one");
 
 		Reply appointed = post("/courses/" + COURSE_CS + "/representatives", json(
 				"studentId", Long.toString(STUDENT_CR),
 				"academicYear", SESSION), colleague, null);
 
-		assertEquals(200, appointed.status(), appointed::toString);
-		assertEquals("DEPARTMENT", appointed.body().get("grantedAs").stringValue());
+		assertEquals(403, appointed.status(), appointed::toString);
+
+		Reply roll = get("/courses/" + COURSE_CS + "/roll?academicYear=" + SESSION,
+				colleague, null);
+		assertEquals(403, roll.status(), "nor reading its roll: " + roll);
 
 		Reply chemistry = get("/courses/" + COURSE_CHEM + "/roll?academicYear=" + SESSION,
 				colleague, null);

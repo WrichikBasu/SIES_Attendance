@@ -155,8 +155,8 @@ class ImportAndAdminProbeTest {
 				INSERT INTO course_batch_map (course_id, batch_id) VALUES (3001, 5901);
 				""");
 
-		account(AccountKind.PROFESSOR, PROF_CS, "a.cs@sies.edu.in");
-		account(AccountKind.PROFESSOR, PROF_CHEM, "b.chem@sies.edu.in");
+		long headCs = account(AccountKind.PROFESSOR, PROF_CS, "a.cs@sies.edu.in");
+		long headChem = account(AccountKind.PROFESSOR, PROF_CHEM, "b.chem@sies.edu.in");
 		long office = account(AccountKind.STAFF, null, "office@sies.edu.in");
 		accountAdmin = account(AccountKind.STAFF, null, "admin@sies.edu.in");
 		accountSecondAdmin = account(AccountKind.STAFF, null, "admin2@sies.edu.in");
@@ -164,6 +164,26 @@ class ImportAndAdminProbeTest {
 		grantRole(accountAdmin, "ADMIN", accountAdmin);
 		grantRole(accountSecondAdmin, "ADMIN", accountAdmin);
 		grantRole(office, "OFFICE", accountAdmin);
+
+		// Heads of their departments, because since V68 only a head loads a roster; the
+		// roster probes below are about which rows a department's loader may write.
+		grantHead(headCs, "COMPUTER_SCIENCE", accountAdmin);
+		grantHead(headChem, "CHEMISTRY", accountAdmin);
+	}
+
+	/** An open-ended HOD grant for that department. */
+	private void grantHead(long account, String department, long grantedBy) throws SQLException {
+
+		try (Connection connection = postgres.connection();
+		     PreparedStatement statement = connection.prepareStatement(
+				     "INSERT INTO user_role (account_id, role, department, granted_by) "
+						     + "VALUES (?, 'HOD', ?::department, ?)")) {
+
+			statement.setLong(1, account);
+			statement.setString(2, department);
+			statement.setLong(3, grantedBy);
+			statement.execute();
+		}
 	}
 
 	// ── Roster: roll numbers ─────────────────────────────────────────────

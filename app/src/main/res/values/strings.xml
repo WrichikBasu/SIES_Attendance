@@ -235,8 +235,8 @@
     <!-- A course of the professor's department that they read and do not teach (V53). -->
     <string name="message_course_read_only">You can view this course\'s registers, but only
         its instructors and the head of department can change them.</string>
-    <string name="error_course_stays_in_department">You can add and edit courses of your own
-        department only</string>
+    <string name="error_course_stays_in_department">Only a head of department, the office or an
+        administrator can move a course to another department</string>
     <string name="label_register_read_only">View only: you don\'t teach this course.</string>
     <string name="label_major">Major</string>
     <string name="label_minor">Minor</string>
@@ -749,6 +749,9 @@
         representative's account exists for the first half of that sentence.
     -->
     <string name="not_permitted_records">You don\'t have permission to change this.</string>
+    <string name="not_permitted_course_removal">Only the course\'s coordinator, the head of
+        department, the office or an administrator can remove an instructor or a batch, or
+        change the coordinator.</string>
 
     <!-- ── The door ──────────────────────────────────────────────── -->
 

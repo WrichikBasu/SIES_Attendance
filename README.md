@@ -111,9 +111,9 @@ deployment.
 ## Roster CSV
 
 The same file is read by the app's **Students → Import CSV**, the web console's **Import** tab and
-the server's `POST /roster`, using the same parser. Professors import students into their own
-department, heads into the departments they head, and the office and administrators into any.
-Students can't import. Both screens show the full format; this is the summary:
+the server's `POST /roster`, using the same parser. Heads import students into the departments
+they head, and the office and administrators into any. Other professors and students can't
+import. Both screens show the full format; this is the summary:
 
 ```
 rollNo,name,pronouns,email,year,stream,majorDept,minorDept,oeDept,semester,division,
