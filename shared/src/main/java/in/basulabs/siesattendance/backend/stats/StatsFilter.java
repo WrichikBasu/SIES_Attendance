@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.time.LocalDate;
+import java.time.MonthDay;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashSet;
@@ -177,11 +178,19 @@ public class StatsFilter {
 	}
 
 	/**
+	 * Where the second half of a session begins: the 1st of November, which is when the
+	 * college's even semester starts. The first half runs from the session's start to the 31st
+	 * of October.
+	 */
+	public static final MonthDay SECOND_HALF_STARTS = MonthDay.of(11, 1);
+
+	/**
 	 * Recomputes {@link #from} and {@link #to} for the chosen preset.
 	 * <p>
-	 * The half-session presets are derived from the selected session's own dates rather than
-	 * from a hardcoded month, so a college running August to May gets a sensible split without
-	 * any code change. The two bounds are passed as plain dates rather than as a session row,
+	 * The half-session presets split the selected session at {@link #SECOND_HALF_STARTS}: the
+	 * first 1st of November after the session begins. A session that holds no such day, which
+	 * the college's June-to-May calendar never produces, is split at its midpoint instead, so
+	 * the two halves still meet. The two bounds are passed as plain dates rather than as a session row,
 	 * because that row is a Room entity on the app side and a result set on the server, and
 	 * this class is compiled into both. Either may be null when no session is selected, in
 	 * which case the half-session options fall back to leaving the window open.
@@ -258,14 +267,13 @@ public class StatsFilter {
 					break;
 				}
 
-				long days = ChronoUnit.DAYS.between(sessionStart, sessionEnd) + 1;
-				LocalDate midpoint = sessionStart.plusDays(days / 2);
+				LocalDate split = secondHalfStart(sessionStart, sessionEnd);
 
 				if (range == DateRange.SESSION_FIRST_HALF) {
 					from = sessionStart;
-					to = midpoint.minusDays(1);
+					to = split.minusDays(1);
 				} else {
-					from = midpoint;
+					from = split;
 					to = sessionEnd;
 				}
 				break;
@@ -274,6 +282,29 @@ public class StatsFilter {
 				// Left as set by the caller.
 				break;
 		}
+	}
+
+	/**
+	 * The first day of a session's second half: the first {@link #SECOND_HALF_STARTS} after
+	 * the session begins and on or before its end, or the session's midpoint when it holds
+	 * none.
+	 */
+	@NonNull
+	static LocalDate secondHalfStart(@NonNull LocalDate sessionStart,
+	                                 @NonNull LocalDate sessionEnd) {
+
+		LocalDate split = SECOND_HALF_STARTS.atYear(sessionStart.getYear());
+
+		if (!split.isAfter(sessionStart)) {
+			split = SECOND_HALF_STARTS.atYear(sessionStart.getYear() + 1);
+		}
+
+		if (!split.isAfter(sessionEnd)) {
+			return split;
+		}
+
+		long days = ChronoUnit.DAYS.between(sessionStart, sessionEnd) + 1;
+		return sessionStart.plusDays(days / 2);
 	}
 
 	/** Start of the window as an epoch second, or null when unbounded. */

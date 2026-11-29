@@ -85,17 +85,41 @@ public class StatsAndExportFilterTest {
 	}
 
 	@Test
-	public void theHalvesAreDerivedFromTheSessionRatherThanAHardcodedMonth() {
-		// A college running August to May must get a sensible split with no code change.
+	public void theSecondHalfStartsOnTheFirstOfNovember() {
+		StatsFilter first = new StatsFilter(2025);
+		applyRange(first, StatsFilter.DateRange.SESSION_FIRST_HALF, SESSION_2025);
+
+		StatsFilter second = new StatsFilter(2025);
+		applyRange(second, StatsFilter.DateRange.SESSION_SECOND_HALF, SESSION_2025);
+
+		assertEquals(LocalDate.of(2025, 6, 1), first.from);
+		assertEquals(LocalDate.of(2025, 10, 31), first.to);
+		assertEquals(LocalDate.of(2025, 11, 1), second.from);
+		assertEquals(LocalDate.of(2026, 5, 31), second.to);
+
+		// Whatever month the session starts in, as long as a 1st of November falls in it.
 		EntityAcademicYear august = EntityAcademicYear.of(2025,
 				LocalDate.of(2025, 8, 1), LocalDate.of(2026, 5, 31));
+		applyRange(second, StatsFilter.DateRange.SESSION_SECOND_HALF, august);
+		assertEquals(LocalDate.of(2025, 11, 1), second.from);
+	}
 
-		StatsFilter filter = new StatsFilter(2025);
-		applyRange(filter, StatsFilter.DateRange.SESSION_FIRST_HALF, august);
+	@Test
+	public void aSessionWithNoFirstOfNovemberIsSplitAtItsMiddle() {
+		// December to September: past the 1st of November when it starts, and over before the
+		// next one.
+		EntityAcademicYear odd = EntityAcademicYear.of(2025,
+				LocalDate.of(2025, 12, 1), LocalDate.of(2026, 9, 30));
 
-		assertEquals(LocalDate.of(2025, 8, 1), filter.from);
-		assertTrue(filter.to.isAfter(LocalDate.of(2025, 11, 1)));
-		assertTrue(filter.to.isBefore(LocalDate.of(2026, 2, 1)));
+		StatsFilter first = new StatsFilter(2025);
+		applyRange(first, StatsFilter.DateRange.SESSION_FIRST_HALF, odd);
+
+		StatsFilter second = new StatsFilter(2025);
+		applyRange(second, StatsFilter.DateRange.SESSION_SECOND_HALF, odd);
+
+		assertEquals(first.to.plusDays(1), second.from);
+		assertTrue(second.from.isAfter(LocalDate.of(2026, 3, 1)));
+		assertTrue(second.from.isBefore(LocalDate.of(2026, 6, 1)));
 	}
 
 	@Test
