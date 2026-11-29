@@ -477,6 +477,15 @@
     <string name="hint_section_groups">Optional. Each group gets its own sheet.</string>
     <string name="hint_group_pick_courses">Tap the courses that belong to this group</string>
     <string name="hint_group_no_courses">Select some courses above first.</string>
+    <string name="export_no_department">No department</string>
+    <string name="export_no_year">No year</string>
+    <string name="export_section_selected">%1$d of %2$d selected</string>
+    <plurals name="export_section_courses">
+        <item quantity="one">%d course</item>
+        <item quantity="other">%d courses</item>
+    </plurals>
+    <string name="cd_section_expand">%1$s, collapsed. Tap to show its courses.</string>
+    <string name="cd_section_collapse">%1$s, expanded. Tap to hide its courses.</string>
 
     <string name="label_summary_session">Session: %1$s</string>
     <string name="label_summary_threshold">Shading students below %1$d%%</string>
