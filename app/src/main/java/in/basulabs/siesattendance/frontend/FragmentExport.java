@@ -46,6 +46,7 @@ import in.basulabs.siesattendance.backend.util.ExportFilter;
 import in.basulabs.siesattendance.frontend.adapter.AdapterExportCourses;
 import in.basulabs.siesattendance.frontend.adapter.AdapterExportGroups;
 import in.basulabs.siesattendance.frontend.util.Ui;
+import in.basulabs.siesattendance.frontend.util.SearchBox;
 import in.basulabs.siesattendance.frontend.viewmodel.AttendanceViewModel;
 
 /**
@@ -224,6 +225,7 @@ public class FragmentExport extends Fragment {
 		list.setAdapter(courseAdapter);
 
 		TextInputEditText search = view.findViewById(R.id.etCourseSearch);
+		SearchBox.closeKeyboardOnSearch(search);
 
 		search.addTextChangedListener(new TextWatcher() {
 			@Override
