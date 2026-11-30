@@ -2805,6 +2805,13 @@ class WireTest {
 		assertTrue(all.raw().contains("CS101"), all.raw());
 		assertTrue(all.raw().contains("\"value\":\"" + COURSE_CS + "\""), all.raw());
 
+		// Grouped in the picker by department and then year, so each course says both, and
+		// they come in department order: Chemistry is listed before Computer Science.
+		assertEquals("CHEMISTRY", all.body().get(0).get("department").stringValue(), all.raw());
+		assertEquals("COMPUTER_SCIENCE", all.body().get(1).get("department").stringValue());
+		assertEquals("CS", all.body().get(1).get("departmentLabel").stringValue());
+		assertEquals("FY", all.body().get(1).get("year").stringValue(), all.raw());
+
 		// A professor sees the one they teach, because this reads under their own actor.
 		Reply mine = get("/accounts/courses", tokenFor("b.chem@sies.edu.in", "STAFF"), null);
 

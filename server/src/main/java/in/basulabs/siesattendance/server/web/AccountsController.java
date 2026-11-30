@@ -18,6 +18,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -25,7 +26,10 @@ import in.basulabs.siesattendance.backend.AccountKind;
 import in.basulabs.siesattendance.backend.AuditAction;
 import in.basulabs.siesattendance.backend.Department;
 import in.basulabs.siesattendance.backend.Designations;
+import in.basulabs.siesattendance.backend.EnumLookup;
 import in.basulabs.siesattendance.backend.GrantAuthority;
+import in.basulabs.siesattendance.backend.Stream;
+import in.basulabs.siesattendance.backend.Year;
 import in.basulabs.siesattendance.server.importer.ServerIds;
 import in.basulabs.siesattendance.server.security.AccountDirectory;
 import in.basulabs.siesattendance.server.security.AuditLog;
@@ -869,6 +873,19 @@ public final class AccountsController {
 	}
 
 	/**
+	 * A course in the representatives picker.
+	 *
+	 * @param value           the course id, as digits in a string; see {@link NewDelegation}
+	 * @param label           what the option says: code, topic and stream
+	 * @param departmentLabel the offering department's name, which the picker groups by
+	 * @param year            the year's label, which the picker groups by under the department
+	 */
+	public record CourseChoice(@NonNull String value, @NonNull String label,
+	                           @NonNull String department, @NonNull String departmentLabel,
+	                           @NonNull String year) {
+	}
+
+	/**
 	 * The courses a delegation can name, for the form's picker.
 	 * <p>
 	 * The courses the caller could appoint one for, asked the way {@code Delegates.capacityFor}
@@ -879,17 +896,19 @@ public final class AccountsController {
 	 */
 	@GetMapping("/courses")
 	@NonNull
-	public List<Choice> courses(@NonNull HttpServletRequest http) throws SQLException {
+	public List<CourseChoice> courses(@NonNull HttpServletRequest http) throws SQLException {
 
 		RequestActor actor = RequestActor.of(http);
 
 		return database.inTransaction(actor, connection -> {
 
-			List<Choice> courses = new ArrayList<>();
+			List<CourseChoice> courses = new ArrayList<>();
 
 			try (Statement statement = connection.createStatement();
 			     ResultSet results = statement.executeQuery(
-					     "SELECT course_id, course_code, course_topic, year::text AS year "
+					     "SELECT course_id, course_code, course_topic, year::text AS year, "
+							     + "       stream::text AS stream, "
+							     + "       offering_department::text AS department "
 							     + "FROM courses WHERE date_discontinued IS NULL "
 							     + "  AND (actor_instructs(course_id) "
 							     + "       OR actor_heads(offering_department) "
@@ -897,15 +916,38 @@ public final class AccountsController {
 							     + "ORDER BY course_code")) {
 
 				while (results.next()) {
-					courses.add(new Choice(Long.toString(results.getLong("course_id")),
+
+					String department = results.getString("department");
+					Department knownDepartment = EnumLookup.find(Department.class, department);
+					Year year = EnumLookup.find(Year.class, results.getString("year"));
+					Stream stream = EnumLookup.find(Stream.class, results.getString("stream"));
+
+					courses.add(new CourseChoice(
+							Long.toString(results.getLong("course_id")),
 							results.getString("course_code") + " · "
 									+ results.getString("course_topic") + " · "
-									+ results.getString("year")));
+									+ (stream == null ? results.getString("stream")
+									: stream.toString()),
+							department,
+							knownDepartment == null ? department : knownDepartment.toString(),
+							year == null ? results.getString("year") : year.toString()));
 				}
 			}
 
+			// Department, then year, then code: the order the picker's groups run in. The
+			// query already sorted by code, and the sort is stable.
+			courses.sort(Comparator
+					.comparingInt((CourseChoice c) -> rank(Department.class, c.department()))
+					.thenComparingInt(c -> rank(Year.class, c.year())));
+
 			return courses;
 		});
+	}
+
+	/** Where a constant sorts, by name or by label, with anything unknown last. */
+	private static <E extends Enum<E>> int rank(@NonNull Class<E> type, @NonNull String raw) {
+		E value = EnumLookup.find(type, raw);
+		return value == null ? Integer.MAX_VALUE : value.ordinal();
 	}
 
 	/*

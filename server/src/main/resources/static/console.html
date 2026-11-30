@@ -376,6 +376,8 @@
             <h2>Class representatives</h2>
             <p class="note">Pick a course and session, then appoint a student from its roll.</p>
             <div class="row">
+                <div id="repDepartmentWrap"><label for="repDepartment">Department</label>
+                     <select id="repDepartment"></select></div>
                 <div><label for="repCourse">Course</label><select id="repCourse"></select></div>
                 <div><label for="repSession">Session</label><select id="repSession"></select></div>
             </div>
@@ -878,8 +880,10 @@ async function opened() {
 
     $("tabReps").hidden = courses.length === 0;
 
+    repCourses = courses;
+
     if (courses.length > 0) {
-        fill($("repCourse"), courses.map((c) => c.value), courses.map((c) => c.label));
+        fillRepDepartments();
     }
 
     // The label, which /me sends beside the stored name. departmentLabel() reads the list
@@ -1732,6 +1736,62 @@ $("grant").addEventListener("click", async () => {
 // ── Class representatives ────────────────────────────────────────────
 
 $("repCourse").addEventListener("change", () => loadRoll().catch((e) => say(e.message, false)));
+$("repDepartment").addEventListener("change", () => {
+    fillRepCourses();
+    loadRoll().catch((e) => say(e.message, false));
+});
+
+// ── Representatives: the course picker ───────────────────────────────
+//
+// Grouped, because an administrator's list is every course in the college: the department
+// first, in its own list, and then that department's courses under a heading per year. The
+// server sends them in department, year, code order.
+
+let repCourses = [];
+
+/** The departments with a course to appoint for. Hidden when there is only one. */
+function fillRepDepartments() {
+
+    const seen = new Map();
+    repCourses.forEach((c) => {
+        if (!seen.has(c.department)) {
+            seen.set(c.department, c.departmentLabel || c.department);
+        }
+    });
+
+    fill($("repDepartment"), Array.from(seen.keys()), Array.from(seen.values()));
+    $("repDepartmentWrap").hidden = seen.size <= 1;
+    fillRepCourses();
+}
+
+/** The chosen department's courses, under a heading per year. Keeps the choice if it is still there. */
+function fillRepCourses() {
+
+    const select = $("repCourse");
+    const chosen = select.value;
+    const department = $("repDepartment").value;
+    select.textContent = "";
+
+    let group = null;
+
+    repCourses.filter((c) => c.department === department).forEach((course) => {
+
+        if (!group || group.label !== (course.year || "No year")) {
+            group = document.createElement("optgroup");
+            group.label = course.year || "No year";
+            select.appendChild(group);
+        }
+
+        const option = document.createElement("option");
+        option.value = course.value;
+        option.textContent = course.label;
+        group.appendChild(option);
+    });
+
+    if (chosen && Array.from(select.options).some((o) => o.value === chosen)) {
+        select.value = chosen;
+    }
+}
 $("repSession").addEventListener("change", () => loadRoll().catch((e) => say(e.message, false)));
 
 async function loadRoll() {
