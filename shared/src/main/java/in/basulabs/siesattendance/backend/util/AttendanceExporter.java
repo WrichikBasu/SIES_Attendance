@@ -1,8 +1,5 @@
 package in.basulabs.siesattendance.backend.util;
 
-import android.content.Context;
-import android.net.Uri;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -14,9 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import in.basulabs.siesattendance.backend.EntityAcademicYear;
-import in.basulabs.siesattendance.backend.MainDatabase;
-import in.basulabs.siesattendance.backend.pojo.ExportRow;
+import in.basulabs.siesattendance.backend.SessionYears;
 
 /**
  * Exports the attendance register as a spreadsheet.
@@ -31,6 +26,10 @@ import in.basulabs.siesattendance.backend.pojo.ExportRow;
  * Everything is assembled in memory before a byte is written, because the query returns one row
  * per student per course and the sheet needs one row per student. A session of a few hundred
  * students across a few dozen courses is small enough for that to be unremarkable.
+ * <p>
+ * Here rather than in the app so that the phone and the web console write the same file: the
+ * phone feeds it the rows of its own database, the server the rows of {@code /export}, and
+ * both queries are the one the dual-engine differ already holds to the same answer.
  */
 public final class AttendanceExporter {
 
@@ -83,29 +82,48 @@ public final class AttendanceExporter {
 		}
 	}
 
+	/** One student's figures for one course: a row of the export query. */
+	public record Figures(long studentID, @NonNull String rollNo, @NonNull String studentName,
+	                      long courseID, @NonNull String courseCode, int held, int attended) {
+	}
+
+	/** A finished workbook, not yet written anywhere. */
+	public static final class Workbook {
+
+		@NonNull
+		public final Summary summary;
+
+		@NonNull
+		private final OdsWriter ods;
+
+		Workbook(@NonNull OdsWriter ods, @NonNull Summary summary) {
+			this.ods = ods;
+			this.summary = summary;
+		}
+
+		public void writeTo(@NonNull OutputStream out) throws IOException {
+			ods.writeTo(out);
+		}
+	}
+
 	/**
-	 * Writes the workbook for one academic year to {@code destination}.
+	 * Builds the workbook for one academic year.
 	 * <p>
 	 * The first sheet carries every course as its own pair of columns. Each group adds a
 	 * further sheet totalling only its courses, with its own defaulter list, because a group's
 	 * percentage is not derivable from the overall one.
-	 * <p>
-	 * Blocks; call off the main thread.
 	 *
+	 * @param rows             the export query's rows, ordered by roll number and then by
+	 *                         course code
 	 * @param thresholdPercent a student below this is a defaulter, or {@link #NO_THRESHOLD} to
 	 *                         shade nobody
 	 * @param groups           may be empty, in which case only the overall sheet is written
-	 * @param filter           narrows the dates, courses and students covered; an unrestricted
-	 *                         filter exports the whole session
+	 * @param filter           what narrowed the rows, for the line saying so on each sheet
 	 */
 	@NonNull
-	public static Summary export(@NonNull Context context, @NonNull Uri destination,
-	                             int academicYear, int thresholdPercent,
-	                             @NonNull List<CourseGroup> groups,
-	                             @NonNull ExportFilter filter) throws IOException {
-
-		List<ExportRow> rows = MainDatabase.getInstance(context).daoAttendance()
-				.getExportRowsSync(ExportQueryBuilder.build(academicYear, filter));
+	public static Workbook build(@NonNull List<Figures> rows, int academicYear,
+	                             int thresholdPercent, @NonNull List<CourseGroup> groups,
+	                             @NonNull ExportFilter filter) {
 
 		// Courses become column pairs and students become rows. The query orders by roll
 		// number first and course code second, so a map filled as the rows arrive records
@@ -115,16 +133,16 @@ public final class AttendanceExporter {
 		Map<Long, String> encountered = new LinkedHashMap<>();
 		Map<Long, Student> students = new LinkedHashMap<>();
 
-		for (ExportRow row : rows) {
-			encountered.put(row.courseID, row.courseCode);
+		for (Figures row : rows) {
+			encountered.put(row.courseID(), row.courseCode());
 
-			Student student = students.get(row.studentID);
+			Student student = students.get(row.studentID());
 
 			if (student == null) {
-				student = new Student(row.rollNo, row.studentName);
-				students.put(row.studentID, student);
+				student = new Student(row.rollNo(), row.studentName());
+				students.put(row.studentID(), student);
 			}
-			student.figures.put(row.courseID, new int[]{row.held, row.attended});
+			student.figures.put(row.courseID(), new int[]{row.held(), row.attended()});
 		}
 
 		Map<Long, String> courseColumns = byCourseCode(encountered);
@@ -153,16 +171,7 @@ public final class AttendanceExporter {
 			}
 		}
 
-		try (OutputStream out = context.getContentResolver()
-				.openOutputStream(destination, "wt")) {
-
-			if (out == null) {
-				throw new IOException("Could not open the chosen file.");
-			}
-			ods.writeTo(out);
-		}
-
-		return new Summary(students.size(), courseColumns.size(), defaulters);
+		return new Workbook(ods, new Summary(students.size(), courseColumns.size(), defaulters));
 	}
 
 	/**
@@ -175,7 +184,7 @@ public final class AttendanceExporter {
 	                               @Nullable CourseGroup group, @NonNull ExportFilter filter) {
 
 		String heading = "Attendance register "
-				+ EntityAcademicYear.labelFor(academicYear);
+				+ SessionYears.labelFor(academicYear);
 
 		if (group != null) {
 			heading = group.name + " \u2013 " + heading;
@@ -387,9 +396,12 @@ public final class AttendanceExporter {
 		}
 	}
 
+	/** The spreadsheet's media type, for a save dialog or a download. */
+	public static final String MEDIA_TYPE = "application/vnd.oasis.opendocument.spreadsheet";
+
 	/** The default name offered in the save dialog, for instance "attendance-2025-26.ods". */
 	@NonNull
 	public static String suggestedFileName(int academicYear) {
-		return "attendance-" + EntityAcademicYear.labelFor(academicYear) + ".ods";
+		return "attendance-" + SessionYears.labelFor(academicYear) + ".ods";
 	}
 }

@@ -46,6 +46,7 @@ import in.basulabs.siesattendance.backend.util.ExportFilter;
 import in.basulabs.siesattendance.frontend.adapter.AdapterExportCourses;
 import in.basulabs.siesattendance.frontend.adapter.AdapterExportGroups;
 import in.basulabs.siesattendance.frontend.util.Ui;
+import in.basulabs.siesattendance.frontend.util.SearchBox;
 import in.basulabs.siesattendance.frontend.viewmodel.AttendanceViewModel;
 
 /**
@@ -113,8 +114,7 @@ public class FragmentExport extends Fragment {
 			{50, 60, 75, 80, AttendanceExporter.NO_THRESHOLD};
 
 	private final ActivityResultLauncher<String> picker = registerForActivityResult(
-			new ActivityResultContracts.CreateDocument(
-					"application/vnd.oasis.opendocument.spreadsheet"), uri -> {
+			new ActivityResultContracts.CreateDocument(AttendanceExporter.MEDIA_TYPE), uri -> {
 				if (uri != null) {
 					startExport(uri);
 				}
@@ -224,6 +224,7 @@ public class FragmentExport extends Fragment {
 		list.setAdapter(courseAdapter);
 
 		TextInputEditText search = view.findViewById(R.id.etCourseSearch);
+		SearchBox.closeKeyboardOnSearch(search);
 
 		search.addTextChangedListener(new TextWatcher() {
 			@Override

@@ -44,6 +44,7 @@ import in.basulabs.siesattendance.frontend.adapter.AdapterSelectableStudent;
 import in.basulabs.siesattendance.frontend.util.DropdownBinder;
 import in.basulabs.siesattendance.frontend.util.Permissions;
 import in.basulabs.siesattendance.frontend.util.Ui;
+import in.basulabs.siesattendance.frontend.util.SearchBox;
 import in.basulabs.siesattendance.frontend.viewmodel.AttendanceViewModel;
 
 /**
@@ -353,6 +354,7 @@ public class FragmentEditBatch extends Fragment {
 	 * student ticked before the search stays ticked after it.
 	 */
 	private void setupSearch() {
+		SearchBox.closeKeyboardOnSearch(etSearch);
 		etSearch.addTextChangedListener(new TextWatcher() {
 			@Override
 			public void beforeTextChanged(CharSequence s, int a, int b, int c) {

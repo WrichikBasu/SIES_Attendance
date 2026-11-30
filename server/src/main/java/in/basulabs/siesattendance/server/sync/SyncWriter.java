@@ -222,75 +222,228 @@ public final class SyncWriter {
 		int accepted = 0;
 		Folds folds = new Folds(connection);
 
-		for (Intent sent : inApplicationOrder(intents)) {
+		List<Intent> ordered = inApplicationOrder(intents);
+		Map<Long, List<Intent>> removals = studentRemovals(ordered);
+		Set<Long> removed = new java.util.HashSet<>();
 
-			// Read through the folds, so a mark under a lecture another phone recorded first
-			// lands on that one. The device's own key is what every answer is reported under:
-			// it is how the device finds the intent in its queue.
-			Intent intent = allowed.contains(sent.table()) ? folds.through(sent) : sent;
+		for (Intent sent : ordered) {
 
-			if (intent == null) {
-				// The row itself was folded into another: a duplicate of a row that is already
-				// here, so there is nothing to write and nothing to delete. The other row is the
-				// record, and the device gets it on its next pull.
-				accepted++;
-				continue;
-			}
+			Long student = removedStudentOf(sent, removals);
 
-			String refusal = unacceptable(connection, intent, allowed, deviceNode, priorNode);
-
-			if (refusal != null) {
-				// Every refusal from there is about the intent itself rather than about the
-				// state of the database, so none of them is worth sending again.
-				rejected.add(new Rejection(sent.table(), sent.key(), refusal, true));
-				continue;
-			}
-
-			Savepoint savepoint = connection.setSavepoint();
-
-			try {
-				if (intent.op() == OutboxOp.DELETE) {
-
-					String unremovable = delete(connection, intent);
-
-					if (unremovable != null) {
-						// Not an exception: row-level security answers a DELETE nobody is
-						// allowed to make by matching no rows, not by raising. See delete().
-						connection.rollback(savepoint);
-						rejected.add(new Rejection(sent.table(), sent.key(), unremovable, true));
-						continue;
+			if (student != null) {
+				// Met at its first deletion, which in application order is the deepest: the
+				// student's marks. The rest of the removal is applied here with it, and the
+				// later intents of the group are skipped when the loop reaches them.
+				if (removed.add(student)) {
+					List<Intent> group = removals.get(student);
+					List<Rejection> refused = applyTogether(connection, group, allowed, stamped,
+							folds, deviceNode, priorNode);
+					if (refused.isEmpty()) {
+						accepted += group.size();
+					} else {
+						rejected.addAll(refused);
 					}
-
-				} else {
-					upsert(connection, intent, stamped.contains(intent.table()));
 				}
+				continue;
+			}
 
-				connection.releaseSavepoint(savepoint);
+			Rejection refusal = applyOne(connection, sent, allowed, stamped, folds, deviceNode,
+					priorNode);
+
+			if (refusal == null) {
 				accepted++;
-
-			} catch (DeviceValue.Unconvertible e) {
-				connection.rollback(savepoint);
-				// The row will convert the same way next time.
-				rejected.add(new Rejection(sent.table(), sent.key(), e.getMessage(), true));
-
-			} catch (SQLException e) {
-				connection.rollback(savepoint);
-
-				if (UNIQUE_VIOLATION.equals(e.getSQLState()) && intent.op() == OutboxOp.UPSERT
-						&& folds.fold(intent)) {
-					// Another row already holds this one's natural key, and it is the same
-					// thing: see the class notes.
-					accepted++;
-					continue;
-				}
-
-				Rejection refused = rejectionFor(connection, intent, e);
-				rejected.add(new Rejection(sent.table(), sent.key(), refused.reason(),
-						refused.permanent()));
+			} else {
+				rejected.add(refusal);
 			}
 		}
 
 		return new Result(accepted, rejected);
+	}
+
+	/**
+	 * One intent, inside a savepoint of its own: null when it was applied (or folded into a row
+	 * that is already here), or what to send back when it was not.
+	 */
+	@Nullable
+	private static Rejection applyOne(@NonNull Connection connection, @NonNull Intent sent,
+	                                  @NonNull Set<String> allowed, @NonNull Set<String> stamped,
+	                                  @NonNull Folds folds, @Nullable Integer deviceNode,
+	                                  @Nullable Integer priorNode) throws SQLException {
+
+		// Read through the folds, so a mark under a lecture another phone recorded first
+		// lands on that one. The device's own key is what every answer is reported under:
+		// it is how the device finds the intent in its queue.
+		Intent intent = allowed.contains(sent.table()) ? folds.through(sent) : sent;
+
+		if (intent == null) {
+			// The row itself was folded into another: a duplicate of a row that is already
+			// here, so there is nothing to write and nothing to delete. The other row is the
+			// record, and the device gets it on its next pull.
+			return null;
+		}
+
+		String refusal = unacceptable(connection, intent, allowed, deviceNode, priorNode);
+
+		if (refusal != null) {
+			// Every refusal from there is about the intent itself rather than about the
+			// state of the database, so none of them is worth sending again.
+			return new Rejection(sent.table(), sent.key(), refusal, true);
+		}
+
+		Savepoint savepoint = connection.setSavepoint();
+
+		try {
+			if (intent.op() == OutboxOp.DELETE) {
+
+				String unremovable = delete(connection, intent);
+
+				if (unremovable != null) {
+					// Not an exception: row-level security answers a DELETE nobody is
+					// allowed to make by matching no rows, not by raising. See delete().
+					connection.rollback(savepoint);
+					return new Rejection(sent.table(), sent.key(), unremovable, true);
+				}
+
+			} else {
+				upsert(connection, intent, stamped.contains(intent.table()));
+			}
+
+			connection.releaseSavepoint(savepoint);
+			return null;
+
+		} catch (DeviceValue.Unconvertible e) {
+			connection.rollback(savepoint);
+			// The row will convert the same way next time.
+			return new Rejection(sent.table(), sent.key(), e.getMessage(), true);
+
+		} catch (SQLException e) {
+			connection.rollback(savepoint);
+
+			if (UNIQUE_VIOLATION.equals(e.getSQLState()) && intent.op() == OutboxOp.UPSERT
+					&& folds.fold(intent)) {
+				// Another row already holds this one's natural key, and it is the same
+				// thing: see the class notes.
+				return null;
+			}
+
+			Rejection refused = rejectionFor(connection, intent, e);
+			return new Rejection(sent.table(), sent.key(), refused.reason(),
+					refused.permanent());
+		}
+	}
+
+	// ── Removing a student ───────────────────────────────────────────────
+	//
+	// A phone removes a student as separate rows: their marks, their batch memberships, their
+	// enrolments and their record, each its own intent. Applied one by one, a removal the
+	// policies allow only in part did real damage (R28): a head's own department's marks went,
+	// another department's were refused, the record was then refused because those marks still
+	// pointed at it -- and the student stayed on the server without the marks that had been
+	// deleted. So the rows of one student's removal are applied together, under one savepoint,
+	// and if any of them is refused none of them is made.
+
+	/**
+	 * The deletion intents that make up the removal of a student, by student: for every
+	 * student whose {@code students} row this push deletes, the deletions of their marks,
+	 * memberships and enrolments in the same push, in application order, with the record
+	 * itself last.
+	 */
+	@NonNull
+	static Map<Long, List<Intent>> studentRemovals(@NonNull List<Intent> ordered) {
+
+		Map<Long, List<Intent>> removals = new java.util.LinkedHashMap<>();
+
+		for (Intent intent : ordered) {
+			if (intent.op() == OutboxOp.DELETE && intent.table().equals("students")
+					&& !intent.key().isEmpty()) {
+				removals.put(intent.key().get(0), new ArrayList<>());
+			}
+		}
+
+		if (removals.isEmpty()) {
+			return removals;
+		}
+
+		for (Intent intent : ordered) {
+			Long student = studentOf(intent);
+			if (student != null && removals.containsKey(student)) {
+				removals.get(student).add(intent);
+			}
+		}
+		return removals;
+	}
+
+	/** Which removed student that intent is part of the removal of, or null. */
+	@Nullable
+	private static Long removedStudentOf(@NonNull Intent intent,
+	                                     @NonNull Map<Long, List<Intent>> removals) {
+		Long student = studentOf(intent);
+		return student != null && removals.containsKey(student) ? student : null;
+	}
+
+	/** The student a deletion of a student's row names, or null for any other intent. */
+	@Nullable
+	private static Long studentOf(@NonNull Intent intent) {
+
+		if (intent.op() != OutboxOp.DELETE || !STUDENT_ROWS.contains(intent.table())) {
+			return null;
+		}
+
+		int at = DeviceTables.of(intent.table()).primaryKey().indexOf("studentID");
+		return at < 0 || at >= intent.key().size() ? null : intent.key().get(at);
+	}
+
+	/** The tables a student's removal deletes from, the record itself included. */
+	private static final Set<String> STUDENT_ROWS =
+			Set.of("attendance", "batch_student_map", "student_year", "students");
+
+	/**
+	 * Applies one student's removal as a whole. Empty when every row of it went; otherwise
+	 * nothing of it was made, and every intent in it is sent back with the reason the first
+	 * refused one gave.
+	 */
+	@NonNull
+	private static List<Rejection> applyTogether(@NonNull Connection connection,
+	                                             @NonNull List<Intent> group,
+	                                             @NonNull Set<String> allowed,
+	                                             @NonNull Set<String> stamped,
+	                                             @NonNull Folds folds,
+	                                             @Nullable Integer deviceNode,
+	                                             @Nullable Integer priorNode)
+			throws SQLException {
+
+		Savepoint whole = connection.setSavepoint();
+		Rejection first = null;
+
+		for (Intent member : group) {
+			first = applyOne(connection, member, allowed, stamped, folds, deviceNode, priorNode);
+			if (first != null) {
+				break;
+			}
+		}
+
+		if (first == null) {
+			connection.releaseSavepoint(whole);
+			return List.of();
+		}
+
+		connection.rollback(whole);
+
+		if (group.size() == 1) {
+			// The record alone, with nothing else of the student's in this push: its own
+			// refusal says everything, and says it better.
+			return List.of(first);
+		}
+
+		String reason = "removing this student could not be done in full, so none of it was "
+				+ "made: their marks, batches and enrolments are all still on the server. "
+				+ "What stopped it: " + first.reason();
+
+		List<Rejection> refused = new ArrayList<>();
+		for (Intent member : group) {
+			refused.add(new Rejection(member.table(), member.key(), reason, first.permanent()));
+		}
+		return refused;
 	}
 
 	/**

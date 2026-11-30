@@ -283,7 +283,7 @@ Keep these elsewhere, not with the backups:
 | The server or its disk is gone | point-in-time `--to latest`, which loses at most the last few minutes. If that fails, the newest dump, which loses everything since 02:30 | the off-machine copy |
 | Something older than 7 days | the dump from that night, or that month | the off-machine copy, if the server has rotated it away |
 | A new machine with a newer PostgreSQL, or another kind of CPU | a dump | either |
-| Checking the backups work | `--check` on both, now and then | either |
+| Checking the backups work | `tools/restore-drill.sh` from cron, or `--check` on both by hand | the off-machine copy |
 
 Every restore goes into a new, empty database or container, never over the live one. Look at
 the result first, then swap it in. Both scripts print the steps.
@@ -397,6 +397,38 @@ nothing that already exists, and prints the steps to make that copy the live dat
   Once it's live, run `sies-wal-archiving.sh enable` and take a base backup straight away. The
   recovery started a new timeline, and the old timeline's WAL after that moment doesn't replay
   onto it.
+
+#### Drilling the restores
+
+`--check` proves a backup decrypts and loads. `tools/restore-drill.sh` goes further: on the
+machine that holds the off-machine copy, it rebuilds production from nothing twice, from the
+newest dump and from point-in-time `--to latest`. Each time it follows the steps above: the
+container, the restore script, the environment files, the migrate step and the service. Then
+it checks that the service answers, and removes everything (all named `sies-drill-*`). It
+also fails if the copy is stale (no dump or base backup in 26 hours, or no WAL in 30
+minutes), or if either restore takes longer than 30 minutes.
+
+```sh
+install -D -m 600 server/tools/restore-drill.env.example ~/.config/sies-attendance/restore-drill.env
+# set BACKUP_DIR and IDENTITY in it; the rest is optional
+
+./server/tools/restore-drill.sh            # once by hand: shows every step, exit 0 on success
+
+crontab -e                                 # then, e.g. every morning at 09:00:
+# 0 9 * * * /path/to/checkout/server/tools/restore-drill.sh --quiet
+```
+
+- **Quiet on success with `--quiet`,** which is how cron should run it. Without it, every
+  step is shown on the terminal as well. A failure shows a desktop notification (which
+  needs you signed in) and writes a summary to stdout, so cron mails it as well. Every
+  run's log is in `~/.local/state/sies-restore-drill/`.
+- **The key has to be on that machine,** readable only by you and outside the backup
+  directory. The drill refuses a key inside it.
+- **It restores with the jar built from the checkout,** so it also tests the migrations
+  that haven't reached production yet. Set `JAR` to a copy of production's jar to drill
+  exactly what runs there.
+- **Fill in the three role passwords** from the password manager to also prove they match
+  production. Without them, point-in-time recovery gets throwaway ones.
 
 ### Updating
 
@@ -517,35 +549,52 @@ union of its kind, its roles (`HOD`, `OFFICE`, `AUDITOR`, `ADMIN`) and its CR ap
 | sign in on the phone | ✓ | ✓                                                                                                      | ✓ | ✓ | ✓ | ✓ |
 | sign in on the web console | — | ✓                                                                                                      | ✓ | ✓ | ✓ | ✓ |
 | take and edit a register | courses they represent | their courses                                                                                          | the department's | — | — | ✓ |
-| read students | their courses' rolls | the rolls of their department's courses, and every student with their department as major, minor or OE | the department's | all | all | all |
+| read students | their courses' rolls | the rolls of their courses, and every student with their department as major, minor or OE | the department's | all | all | all |
 | add or correct students and enrolments | — | their own department                                                                                   | the department's | ✓ | — | ✓ |
 | remove students | — | —                                                                                                      | the department's | ✓ | — | ✓ |
 | add or correct a professor | — | —                                                                                                      | — | ✓ | — | ✓ |
 | read professors | those teaching their courses | their own department's, and those teaching courses they read                                           | the same, and the departments they head | all | all | all |
-| add a course | — | for their own department                                                                               | the department's | ✓ | — | ✓ |
+| add a course | — | — | the department's | ✓ | — | ✓ |
 | remove a course | — | —                                                                                                      | the department's | ✓ | — | ✓ |
-| edit or discontinue a course, change who teaches it | — | every course their department offers                                                                   | the department's | ✓ | — | ✓ |
+| edit or discontinue a course, change who teaches it | — | the courses they coordinate or teach, without moving one to another department; only the coordinator changes the coordinator or removes an instructor or a batch link | the department's | ✓ | — | ✓ |
 | add, change or withdraw an IKS or VEC course | — | —                                                                                                      | — | — | — | ✓ |
 | open a new academic session | — | —                                                                                                      | — | — | — | ✓ |
 | correct or remove a session | — | —                                                                                                      | — | ✓ | — | ✓ |
-| create, edit, delete batches; link them to courses | — | their own department's                                                                                 | their own department's | — | — | ✓ |
+| create, edit, delete batches; link them to courses | — | their own department's, linked only to courses they coordinate or teach | their own department's | — | — | ✓ |
 | rename a batch and change its members | — | their own department's, and those serving only courses they coordinate                                 | the same | — | — | ✓ |
 | read batches | those linked to their courses | their own department's, and those their courses use                                                    | the department's, and those their courses use | all | all | all |
-| import students (CSV) | — | their own department                                                                                   | the department's | ✓ | — | ✓ |
+| import students (CSV) | — | — | the department's | ✓ | — | ✓ |
 | import attendance (CSV) | — | their courses                                                                                          | the department's | — | — | ✓ |
-| appoint a CR | — | courses their department offers                                                                        | the department's | — | — | ✓ |
+| appoint a CR | — | courses they teach | the department's | — | — | ✓ |
 | create accounts, grant or revoke roles | — | —                                                                                                      | — | — | — | ✓ |
 | import or export a backup (.siesbak) | — | —                                                                                                      | — | — | — | ✓ |
-| read the audit trail | their own actions | their department's teaching                                                                            | their department's | their own actions | all | all |
-| read courses, their lectures and registers | courses they represent | every course their department offers                                                                   | the department's | all | all | all |
-| export a register | courses they represent | every course their department offers                                                                   | the department's | all | all | all |
+| read the audit trail | their own actions | their own actions, and their courses' | their department's | their own actions | all | all |
+| read courses, their lectures and registers | courses they represent | the courses they coordinate or teach | the department's | all | all | all |
+| export a register | courses they represent | the courses they coordinate or teach | the department's | all | all | all |
 
-- **A professor reads their whole department's teaching** (V53): every course it offers, who
-  teaches it, its batches, its lectures and their registers, in every session. They may also
-  edit those courses (V54): the details, the coordinator, who teaches them, discontinuing them,
-  and the batches of an OE, AEC, IKS or VEC. They may add courses to their department too,
-  with any coordinator (V55), but not remove one or move one to another department. The registers stay with the course's instructors and the head, and the
-  phone shows them read-only to everybody else.
+- **A professor keeps to their own courses** (V68): the ones they coordinate or teach. They read
+  those courses, their lectures and registers, export them, edit them and appoint their CRs, and
+  read the audit trail about them. They add no course and remove none, and do not move one to
+  another department. V53 to V56 had widened all of this to the whole department; V68 took it
+  back. A CR appointed by a department's professor under V56 (`DEPARTMENT`) stays appointed until
+  the course's instructors, head or an administrator end it.
+- **A course is run by its coordinator** (V69). A co-instructor edits the course's details and
+  adds instructors and batches; changing the coordinator and removing an instructor or a batch
+  link are for the coordinator, the head, the office and an administrator.
+- **A head's students go into their own department's batches.** A head may take their student
+  out of any batch, which removing the student needs, but adds members only to batches they
+  keep (V69).
+- **A lecture is taken for a batch its course is linked to** (V69). A lecture already on record
+  keeps its batch if the batch is unlinked later, and a backup import keeps what the phone had.
+- **A revoked device stays revoked.** An account revokes its own phones; only an administrator
+  undoes a revocation (V69).
+- **A student is removed whole or not at all.** A phone sends a student's marks, memberships,
+  enrolments and record as separate rows, and the server applies them together: if any is
+  refused, none is made, so a student is never left on the server without marks that were
+  deleted (R28).
+- **Only a head imports a roster.** A professor who is not a head may still add and correct their
+  own department's students one at a time (V27), but the CSV import is for heads, the office and
+  administrators (V68).
 - **A student account can do nothing until someone appoints it CR** of a course
   (`attendance_delegate`). Appointments are per course and per session.
 - **A mark may only name a student the account can already see** (V59). Whoever reads a mark
@@ -593,6 +642,8 @@ GET  /sync/pull?since=&limit=             a snapshot, or changes since the water
 GET  /sync/keys?table=&after=&limit=      the keys of every row in a table the account may read
 
 GET  /export                              a register, as JSON rows
+GET  /export/courses?year=                the courses you may export, for the console's picker
+POST /export/workbook                     the same register as the phone's .ods (console)
 POST /roster?year=                        a roster CSV (professors for their own department,
                                           heads for theirs, the office and admins for any)
 POST /attendance/import?dryRun=           an attendance sheet: preview (true) or import (false)
@@ -628,7 +679,11 @@ an account is locked, and each address gets `LOGIN_ATTEMPTS` tries per five minu
 
 ## The web console
 
-`/console.html` holds the Accounts, Data, Representatives, Import and Audit trail panels. Import
+`/console.html` holds the Accounts, Data, Representatives, Import, Export and Audit trail panels.
+Export is the app's export screen: session, dates, a table of courses per department,
+divisions, the defaulter threshold and course groups. It downloads the same `.ods`, built by the
+app's own `AttendanceExporter` from the rows of `/export`, under the same rules and with the same
+audit entry, so a professor gets their own courses' registers and nobody else's. Import
 has a student import (pick the session, choose the file) and an attendance import (preview, then
 import), each with its CSV format written out; for an admin, it also imports a `.siesbak`
 (preview, then import) and exports one. Only the staff

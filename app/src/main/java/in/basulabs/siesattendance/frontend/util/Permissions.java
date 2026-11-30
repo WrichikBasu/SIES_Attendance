@@ -97,9 +97,10 @@ public final class Permissions {
 		SESSIONS,
 
 		/**
-		 * Importing students from a CSV: a professor and up -- heads, the office and
-		 * administrators -- and never a student. A professor's rows are held to their own
-		 * department (V27), which the import checks row by row.
+		 * Importing students from a CSV: a head of department, the office and administrators,
+		 * as {@code /me}'s {@code mayKeepARoll} says (V68). Not a professor who is not a head,
+		 * and never a student. A head's rows are held to their departments, which the import
+		 * checks row by row.
 		 */
 		IMPORT_STUDENTS,
 
@@ -196,7 +197,7 @@ public final class Permissions {
 
 			case NEW_SESSION -> admin;
 			case SESSIONS -> admin || office;
-			case IMPORT_STUDENTS -> who == null || who == AccountKind.PROFESSOR || mayKeepARoll;
+			case IMPORT_STUDENTS -> who == null || mayKeepARoll;
 
 			// Which lectures is the server's question, row by row; this only stops the phone
 			// offering a deletion to an account that can never make one. Unknown is permitted
@@ -412,9 +413,9 @@ public final class Permissions {
 	 * Whether this account may take a register for that course, correct one or delete a
 	 * lecture.
 	 * <p>
-	 * A professor reads every course their department offers and its registers (V53), and
-	 * keeps the registers only of the ones they teach or head. {@code /me} lists the rest, and
-	 * those are refused here. Everything else is permitted, as it was: the server still decides
+	 * From V53 to V68 a professor read every course their department offers and its registers,
+	 * and kept the registers only of the ones they teach or head; {@code /me} listed the rest,
+	 * and those are refused here. Since V68 the list is empty, and the courses are not sent. Everything else is permitted, as it was: the server still decides
 	 * row by row, and a course made on this phone since the last {@code /me} is its maker's.
 	 *
 	 * @param readsOnly the course ids {@code /me} last said this account only reads, or null
@@ -447,17 +448,19 @@ public final class Permissions {
 	 * its batches, and discontinuing it.
 	 * <p>
 	 * Whoever keeps courses at all ({@link Capability#COURSES}: a head, the office, an
-	 * administrator), and every professor of the course's offering department (V54), who may
-	 * edit a department's course without coordinating it or heading the department. Never an
+	 * administrator), and a professor who coordinates or teaches the course (V68). Never an
 	 * IKS or VEC course but by an administrator ({@link #mayKeepCourseOfType}).
+	 * <p>
+	 * When {@code /me} has never said which courses a professor teaches, the editor is offered
+	 * on every course the phone holds, for the reason in the class notes: since V68 the server
+	 * sends a professor only their own courses, and it still decides every change.
 	 *
 	 * @param mayKeepCourses what {@link #may} says of {@link Capability#COURSES}
-	 * @param keeps          the departments {@code /me} last said this account keeps batches
-	 *                       for, which for a professor is their own department, or null when
-	 *                       it never said
+	 * @param teaches        the courses {@code /me} last said this account coordinates or
+	 *                       teaches, or null when it never said
 	 */
 	public static boolean mayEditCourse(@Nullable AccountKind who, boolean mayKeepCourses,
-	                                    @Nullable Set<String> roles, @Nullable Set<String> keeps,
+	                                    @Nullable Set<String> roles, @Nullable Set<Long> teaches,
 	                                    @NonNull EntityCourse course) {
 
 		if (!mayKeepCourseOfType(who, roles, course.courseType)) {
@@ -468,23 +471,34 @@ public final class Permissions {
 			return true;
 		}
 
-		return who == AccountKind.PROFESSOR && keeps != null
-				&& course.offeringDepartment != null
-				&& keeps.contains(course.offeringDepartment.name());
+		return who == AccountKind.PROFESSOR
+				&& (teaches == null || teaches.contains(course.courseID));
+	}
+
+	/**
+	 * Whether this account runs that course, and not merely teaches it: may change its
+	 * coordinator and remove its instructors and batches (V69). Whoever keeps courses at all
+	 * ({@link Capability#COURSES}: a head, the office, an administrator), and its coordinator.
+	 * A co-instructor edits the rest of the course and only adds instructors and batches.
+	 * <p>
+	 * When {@code /me} has never said which courses this account coordinates, permitted, for
+	 * the reason in the class notes; the server still decides.
+	 *
+	 * @param coordinates the courses {@code /me} last said this account coordinates, or null
+	 *                    when it never said
+	 */
+	public static boolean mayRunCourse(boolean mayKeepCourses, @Nullable Set<Long> coordinates,
+	                                   @NonNull EntityCourse course) {
+		return mayKeepCourses || coordinates == null || coordinates.contains(course.courseID);
 	}
 
 	/**
 	 * Whether this account may add a course: whoever keeps courses at all ({@link
-	 * Capability#COURSES}), and every professor, for their own department (V55). Which
-	 * department is checked when the course is saved.
-	 *
-	 * @param keeps the departments {@code /me} last said this account keeps batches for, which
-	 *              for a professor is their own department, or null when it never said
+	 * Capability#COURSES}: a head, the office, an administrator). Not a professor who is not a
+	 * head, not even for a course they would coordinate (V68).
 	 */
-	public static boolean mayAddCourse(@Nullable AccountKind who, boolean mayKeepCourses,
-	                                   @Nullable Set<String> keeps) {
-		return mayKeepCourses
-				|| (who == AccountKind.PROFESSOR && keeps != null && !keeps.isEmpty());
+	public static boolean mayAddCourse(boolean mayKeepCourses) {
+		return mayKeepCourses;
 	}
 
 	/**

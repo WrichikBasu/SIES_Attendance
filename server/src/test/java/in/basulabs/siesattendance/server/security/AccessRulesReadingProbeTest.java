@@ -1,7 +1,6 @@
 package in.basulabs.siesattendance.server.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -15,7 +14,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Savepoint;
 import java.sql.Statement;
 
 import in.basulabs.siesattendance.server.testing.TestPostgres;
@@ -118,12 +116,13 @@ class AccessRulesReadingProbeTest {
 	// ── R22 ──────────────────────────────────────────────────────────────
 
 	@Test
-	void r22_aRepresentativeCannotRewriteAMarkTheProfessorGaveSomebodyElse() throws Exception {
-		assertEquals(0, attempt(cr, null, 2001L,
+	void r22_aRepresentativeCorrectsAnyMarkOnTheirCourse() throws Exception {
+		// Decided: a CR may correct any mark on a course they represent, including one the
+		// professor recorded. The audit trail names who changed it, and is the control.
+		assertEquals(1, attempt(cr, null, 2001L,
 						"UPDATE attendance SET present = true WHERE lecture_id = 4001 "
 								+ "AND student_id = 2003"),
-				"the representative turned a classmate's absence, recorded by the professor, "
-						+ "into a presence");
+				"the representative could not correct a mark on the course they represent");
 	}
 
 	// ── R23 ──────────────────────────────────────────────────────────────
@@ -196,45 +195,11 @@ class AccessRulesReadingProbeTest {
 	}
 
 	// ── R28 ──────────────────────────────────────────────────────────────
-
-	@Test
-	void r28_deletingAStudentEitherRemovesThemOrLeavesTheirMarks() throws Exception {
-
-		// What a phone sends when the head deletes 2003, a CS student with a chemistry
-		// minor: their marks, memberships, enrolments and record, each row on its own, each
-		// applied or refused on its own. The chemistry mark is not the head's to delete.
-		String[] steps = {
-				"DELETE FROM attendance WHERE lecture_id = 4001 AND student_id = 2003",
-				"DELETE FROM attendance WHERE lecture_id = 4002 AND student_id = 2003",
-				"DELETE FROM batch_student_map WHERE student_id = 2003 AND batch_id = 5901",
-				"DELETE FROM batch_student_map WHERE student_id = 2003 AND batch_id = 5902",
-				"DELETE FROM student_year WHERE student_id = 2003",
-				"DELETE FROM students WHERE student_id = 2003"};
-
-		StringBuilder trace = new StringBuilder();
-
-		try (Connection as = postgres.actingAs(headCs, 1003L, null)) {
-			for (String step : steps) {
-				Savepoint before = as.setSavepoint();
-				try (Statement statement = as.createStatement()) {
-					trace.append(statement.executeUpdate(step)).append(' ');
-				} catch (SQLException refused) {
-					as.rollback(before);
-					trace.append("X ");
-				}
-			}
-			as.commit();
-		}
-
-		long student = count("SELECT count(*) FROM students WHERE student_id = 2003");
-		long csMark = count("SELECT count(*) FROM attendance WHERE lecture_id = 4001 "
-				+ "AND student_id = 2003");
-
-		assertTrue(student == 0 || csMark == 1,
-				"the student is still on the server and their computer science mark is gone "
-						+ "(rows changed per step, X = refused: " + trace.toString().trim()
-						+ ")");
-	}
+	//
+	// Removing a student is decided where a phone's removal arrives, which is the push: the
+	// rows of one student's removal are applied together or not at all (SyncWriter). Tested
+	// there, by SyncTest.aStudentIsRemovedWhollyOrNotAtAll, since a removal made one SQL
+	// statement at a time is not something any client sends.
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 

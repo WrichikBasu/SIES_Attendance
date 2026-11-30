@@ -235,8 +235,8 @@
     <!-- A course of the professor's department that they read and do not teach (V53). -->
     <string name="message_course_read_only">You can view this course\'s registers, but only
         its instructors and the head of department can change them.</string>
-    <string name="error_course_stays_in_department">You can add and edit courses of your own
-        department only</string>
+    <string name="error_course_stays_in_department">Only a head of department, the office or an
+        administrator can move a course to another department</string>
     <string name="label_register_read_only">View only: you don\'t teach this course.</string>
     <string name="label_major">Major</string>
     <string name="label_minor">Minor</string>
@@ -477,6 +477,15 @@
     <string name="hint_section_groups">Optional. Each group gets its own sheet.</string>
     <string name="hint_group_pick_courses">Tap the courses that belong to this group</string>
     <string name="hint_group_no_courses">Select some courses above first.</string>
+    <string name="export_no_department">No department</string>
+    <string name="export_no_year">No year</string>
+    <string name="export_section_selected">%1$d of %2$d selected</string>
+    <plurals name="export_section_courses">
+        <item quantity="one">%d course</item>
+        <item quantity="other">%d courses</item>
+    </plurals>
+    <string name="cd_section_expand">%1$s, collapsed. Tap to show its courses.</string>
+    <string name="cd_section_collapse">%1$s, expanded. Tap to hide its courses.</string>
 
     <string name="label_summary_session">Session: %1$s</string>
     <string name="label_summary_threshold">Shading students below %1$d%%</string>
@@ -749,6 +758,9 @@
         representative's account exists for the first half of that sentence.
     -->
     <string name="not_permitted_records">You don\'t have permission to change this.</string>
+    <string name="not_permitted_course_removal">Only the course\'s coordinator, the head of
+        department, the office or an administrator can remove an instructor or a batch, or
+        change the coordinator.</string>
 
     <!-- ── The door ──────────────────────────────────────────────── -->
 

@@ -139,6 +139,27 @@ public class FragmentAddCourse extends Fragment {
 	@Nullable
 	private Department chosenDept;
 
+	/**
+	 * The department the course being edited is offered by, as stored, or null for a new
+	 * course or before it has been read. A professor who teaches it but does not keep courses
+	 * at large may not move it (V68).
+	 */
+	@Nullable
+	private Department storedDept;
+
+	/**
+	 * Whether this account runs the course being edited (V69): may change its coordinator and
+	 * take instructors and batches off it. True for a new course, which only those who run
+	 * courses may add. A co-instructor edits the rest and only adds to those two lists.
+	 */
+	private boolean runsCourse = true;
+
+	/** The instructors the course had when it was read, which a co-instructor keeps. */
+	private final Set<Long> keptInstructorIDs = new LinkedHashSet<>();
+
+	/** The batches the course was linked to when it was read, which a co-instructor keeps. */
+	private final Set<Long> keptBatchIDs = new LinkedHashSet<>();
+
 	@Nullable
 	private Stream chosenStream;
 
@@ -169,9 +190,9 @@ public class FragmentAddCourse extends Fragment {
 
 		editingCourseID = getArguments() == null ? -1L : getArguments().getLong("courseID", -1L);
 
-		// A new course is for whoever keeps courses, and for a professor in their own
-		// department (V55). An existing one may also be edited by a professor of its
-		// department (V54), which is asked once it is read; see prefillFromExisting.
+		// A new course is for whoever keeps courses: a head, the office, an administrator
+		// (V68). An existing one may also be edited by a professor who coordinates or teaches
+		// it, which is asked once it is read; see prefillFromExisting.
 		if (editingCourseID <= 0 && !viewModel.mayAddCourse()) {
 			// On the screen itself, as well as at the controls that lead here. The controls
 			// are the courtesy; this is the one check that cannot be forgotten when somebody
@@ -204,12 +225,6 @@ public class FragmentAddCourse extends Fragment {
 			loadBatches();
 		} else {
 			view.findViewById(R.id.tilCourseBatches).setVisibility(View.GONE);
-		}
-
-		// A professor's new course goes in their own department, so it starts there.
-		if (editingCourseID <= 0 && !viewModel.may(Permissions.Capability.COURSES)
-				&& !viewModel.batchDepartments().isEmpty()) {
-			chosenDept = viewModel.batchDepartments().get(0);
 		}
 
 		if (savedInstanceState != null) {
@@ -266,8 +281,8 @@ public class FragmentAddCourse extends Fragment {
 			}
 			Ui.onMain(this, () -> {
 				// The list offers an IKS or VEC course to an administrator alone (V46), and
-				// another department's course to nobody who does not keep courses (V54);
-				// this is the check for any other way in.
+				// a course a professor does not teach to nobody who does not keep courses
+				// (V68); this is the check for any other way in.
 				if (!viewModel.mayEditCourse(course)) {
 					viewModel.sayNotPermitted();
 					Navigation.findNavController(requireView()).popBackStack();
@@ -285,6 +300,15 @@ public class FragmentAddCourse extends Fragment {
 								RepresentativePicker.open(this, viewModel, course));
 					}
 				}));
+
+				storedDept = course.offeringDepartment;
+
+				// A co-instructor keeps the coordinator as it is (V69).
+				runsCourse = viewModel.mayRunCourse(course);
+				if (!runsCourse) {
+					requireView().findViewById(R.id.tilProfessor).setEnabled(false);
+					actvProfessor.setEnabled(false);
+				}
 
 				// After a rotation the form holds what was being typed, which is what the
 				// user is editing; the stored course would write over it (R36).
@@ -310,21 +334,24 @@ public class FragmentAddCourse extends Fragment {
 			});
 		});
 
-		if (restored) {
-			return;
-		}
-
 		// Read separately from the course row, and every instructor is loaded rather than only
 		// the co-instructors: the coordinator is among them in the database, and which one they
 		// are is not known here until the course row arrives. They are filtered out when the
 		// summary is drawn instead, where the answer is available.
+		//
+		// Read after a rotation too, for the instructors a co-instructor has to keep; the
+		// choices being edited are the restored ones then.
 		viewModel.loadCourseInstructorIdsSync(editingCourseID, ids -> {
 			if (!isAdded()) {
 				return;
 			}
 			Ui.onMain(this, () -> {
-				otherInstructorIDs.clear();
-				otherInstructorIDs.addAll(ids);
+				keptInstructorIDs.clear();
+				keptInstructorIDs.addAll(ids);
+				if (!restored) {
+					otherInstructorIDs.clear();
+					otherInstructorIDs.addAll(ids);
+				}
 				showInstructorSummary();
 			});
 		});
@@ -336,6 +363,8 @@ public class FragmentAddCourse extends Fragment {
 				Ui.onMain(this, () -> {
 					batchOptions.clear();
 					batchOptions.addAll(options);
+					keptBatchIDs.clear();
+					keptBatchIDs.addAll(linked);
 
 					// After a rotation the ticks are the ones being edited, already restored.
 					if (!restored || !batchesLoaded) {
@@ -367,6 +396,11 @@ public class FragmentAddCourse extends Fragment {
 						anyDepartment, keeps, viewModel.academicYearValue(), picked -> {
 							batchIDs.clear();
 							batchIDs.addAll(picked);
+							// A co-instructor adds batches and takes none off (V69).
+							if (!runsCourse && !batchIDs.containsAll(keptBatchIDs)) {
+								batchIDs.addAll(keptBatchIDs);
+								viewModel.sayCoordinatorRemoves();
+							}
 							showBatchSummary();
 						});
 
@@ -484,8 +518,17 @@ public class FragmentAddCourse extends Fragment {
 
 		new MaterialAlertDialogBuilder(requireContext())
 				.setTitle(R.string.dialog_other_instructors_title)
-				.setMultiChoiceItems(labels, checked, (dialog, which, isChecked) ->
-						checked[which] = isChecked)
+				.setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> {
+					// A co-instructor adds instructors and takes none off (V69).
+					if (!isChecked && !runsCourse
+							&& keptInstructorIDs.contains(choices.get(which).profID)) {
+						((androidx.appcompat.app.AlertDialog) dialog).getListView()
+								.setItemChecked(which, true);
+						viewModel.sayCoordinatorRemoves();
+						return;
+					}
+					checked[which] = isChecked;
+				})
 				.setPositiveButton(android.R.string.ok, (dialog, which) -> {
 					otherInstructorIDs.clear();
 					for (int i = 0; i < choices.size(); i++) {
@@ -697,9 +740,10 @@ public class FragmentAddCourse extends Fragment {
 			return;
 		}
 
-		// A professor adds and edits their department's courses without keeping courses at
-		// large (V54, V55), and the server keeps the course in that department.
-		if (!viewModel.may(Permissions.Capability.COURSES) && !viewModel.mayKeepBatchesOf(dept)) {
+		// A professor edits the courses they teach without keeping courses at large (V68),
+		// and not by moving one to another department.
+		if (!viewModel.may(Permissions.Capability.COURSES)
+				&& storedDept != null && dept != storedDept) {
 			refuse(R.id.tilDepartment, R.string.error_course_stays_in_department);
 			return;
 		}
@@ -758,6 +802,16 @@ public class FragmentAddCourse extends Fragment {
 		// arrived from.
 		List<Long> instructorIDs = new ArrayList<>(otherInstructorIDs);
 
+		// What a co-instructor may not take off, kept whatever the form holds (V69): the
+		// pickers refuse to untick them, and this is the check that cannot be forgotten.
+		if (!runsCourse) {
+			for (long kept : keptInstructorIDs) {
+				if (!instructorIDs.contains(kept)) {
+					instructorIDs.add(kept);
+				}
+			}
+		}
+
 		// Null leaves the links alone: the office edits a course without touching batches, and
 		// a save made before the links have loaded must not write an empty set over them.
 		List<Long> chosenBatches = null;
@@ -778,6 +832,13 @@ public class FragmentAddCourse extends Fragment {
 			for (long batchID : batchIDs) {
 				if (!chosenBatches.contains(batchID) && !isListed(batchID)) {
 					chosenBatches.add(batchID);
+				}
+			}
+			if (!runsCourse) {
+				for (long kept : keptBatchIDs) {
+					if (!chosenBatches.contains(kept)) {
+						chosenBatches.add(kept);
+					}
 				}
 			}
 		}

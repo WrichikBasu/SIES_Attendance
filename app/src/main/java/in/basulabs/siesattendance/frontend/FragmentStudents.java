@@ -44,6 +44,7 @@ import in.basulabs.siesattendance.frontend.adapter.AdapterStudent;
 import in.basulabs.siesattendance.frontend.util.DropdownBinder;
 import in.basulabs.siesattendance.frontend.util.Ui;
 import in.basulabs.siesattendance.frontend.util.Permissions;
+import in.basulabs.siesattendance.frontend.util.SearchBox;
 import in.basulabs.siesattendance.frontend.viewmodel.AttendanceViewModel;
 import in.basulabs.siesattendance.frontend.viewmodel.AttendanceViewModel.StudentFilter;
 
@@ -229,6 +230,7 @@ public class FragmentStudents extends Fragment {
 	/** Wires the search box. Search composes with the filters rather than replacing them. */
 	private void setupSearchIn(@NonNull View view) {
 		TextInputEditText search = view.findViewById(R.id.etSearch);
+		SearchBox.closeKeyboardOnSearch(search);
 
 		search.addTextChangedListener(new TextWatcher() {
 			@Override
@@ -430,7 +432,7 @@ public class FragmentStudents extends Fragment {
 		// one at a time.
 		View importCsv = view.findViewById(R.id.btnImportCsv);
 
-		// A professor and up; see Permissions.Capability.IMPORT_STUDENTS.
+		// A head, the office or an administrator; see Permissions.Capability.IMPORT_STUDENTS.
 		if (!viewModel.may(Permissions.Capability.IMPORT_STUDENTS)) {
 			importCsv.setVisibility(View.GONE);
 		}

@@ -4,11 +4,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -70,19 +70,15 @@ public final class AttendanceImportController {
 	@PostMapping(consumes = {"text/csv", "text/plain", "application/octet-stream"})
 	@NonNull
 	public ImportResponse load(@RequestParam(name = "dryRun", defaultValue = "true") boolean dryRun,
-	                           @RequestBody @NonNull String csv,
-	                           @NonNull HttpServletRequest http) throws SQLException {
+	                           @NonNull HttpServletRequest http)
+			throws SQLException, IOException {
 
 		RequestActor actor = RequestActor.of(http);
 
-		if (csv.isBlank()) {
-			throw new ApiException(400, "empty_file", "The request body held no CSV.");
-		}
-
-		if (csv.length() > MAX_CSV_CHARACTERS) {
-			throw new ApiException(413, "too_large",
-					"That is larger than an attendance sheet: " + csv.length() + " characters.");
-		}
+		// Read with a ceiling rather than whole and then measured; see CsvBody.
+		String csv = CsvBody.read(http, MAX_CSV_CHARACTERS,
+				"That is larger than an attendance sheet: more than " + MAX_CSV_CHARACTERS
+						+ " characters.");
 
 		List<String> lines = List.of(csv.split("\\r?\\n", -1));
 

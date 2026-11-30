@@ -88,6 +88,10 @@ public final class DeviceIdentity {
 
 	private static final String READS_ONLY = "readsOnly";
 
+	private static final String TEACHES = "teaches";
+
+	private static final String COORDINATES = "coordinates";
+
 	private static final String LAST_ACCOUNT = "lastAccountId";
 
 	private static final String ROLES = "roles";
@@ -426,6 +430,14 @@ public final class DeviceIdentity {
 		if (me.readsOnly() != null) {
 			recordReadsOnly(context, me.readsOnly());
 		}
+
+		if (me.teaches() != null) {
+			recordTeaches(context, me.teaches());
+		}
+
+		if (me.coordinates() != null) {
+			recordCoordinates(context, me.coordinates());
+		}
 	}
 
 	/**
@@ -468,6 +480,38 @@ public final class DeviceIdentity {
 	public static void recordReadsOnly(@NonNull Context context,
 	                                   @Nullable Collection<Long> courses) {
 		recordCourseIdsAt(context, READS_ONLY, courses);
+	}
+
+	/**
+	 * The courses this account coordinates or teaches (V68), as {@code /me} last said, or null
+	 * when it has never said. What decides which courses a professor who is not a head may
+	 * edit; see {@code Permissions}.
+	 */
+	@Nullable
+	public static Set<Long> teaches(@NonNull Context context) {
+		return courseIdsAt(context, TEACHES);
+	}
+
+	/**
+	 * The courses this account coordinates (V69), as {@code /me} last said, or null when it has
+	 * never said. What decides whether a professor who is not a head may change a course's
+	 * coordinator and remove its instructors and batches; see {@code Permissions}.
+	 */
+	@Nullable
+	public static Set<Long> coordinates(@NonNull Context context) {
+		return courseIdsAt(context, COORDINATES);
+	}
+
+	/** Null forgets them, as signing in again and signing out do. */
+	public static void recordCoordinates(@NonNull Context context,
+	                                     @Nullable Collection<Long> courses) {
+		recordCourseIdsAt(context, COORDINATES, courses);
+	}
+
+	/** Null forgets them, as signing in again and signing out do. */
+	public static void recordTeaches(@NonNull Context context,
+	                                 @Nullable Collection<Long> courses) {
+		recordCourseIdsAt(context, TEACHES, courses);
 	}
 
 	/** Null forgets them, as signing in again and signing out do. */

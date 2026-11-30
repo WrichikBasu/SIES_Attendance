@@ -994,7 +994,7 @@ class SyncTest {
 		assertFalse(listed.raw().contains("R RAO"), "a size, never the members: " + listed);
 	}
 
-	// ── V53: a professor reads every course their department offers ──────
+	// ── V68: a professor keeps to their own courses ─────────────────────
 
 	/** A second Computer Science professor, who teaches nothing, signed in on a phone. */
 	private Phone aColleagueWhoTeachesNothing() throws Exception {
@@ -1007,7 +1007,7 @@ class SyncTest {
 	}
 
 	@Test
-	void aProfessorReadsTheirDepartmentsCoursesLecturesAndRegisters() throws Exception {
+	void aProfessorDoesNotReadTheirDepartmentsCoursesTheyDoNotTeach() throws Exception {
 
 		Phone teacher = signInWithAPhone("a.cs@sies.edu.in");
 		long lectureID = teacher.key(5300);
@@ -1018,20 +1018,15 @@ class SyncTest {
 		Reply pulled = get(aColleagueWhoTeachesNothing(), "/sync/pull");
 
 		assertEquals(200, pulled.status(), pulled::toString);
-		assertEquals(COURSE_CS,
-				changesFor(pulled.body(), "courses").get(0).get("key").get(0).longValue(),
-				"a colleague's course in their own department: " + pulled);
-		assertEquals(1, changesFor(pulled.body(), "courses").size(),
-				"and not another department's: " + pulled);
-		assertEquals(1, changesFor(pulled.body(), "lectures").size(), pulled::toString);
-		assertEquals(1, changesFor(pulled.body(), "attendance").size(), pulled::toString);
-		assertFalse(changesFor(pulled.body(), "course_instructor").isEmpty(),
-				"who teaches it: " + pulled);
+		assertEquals(List.of(), changesFor(pulled.body(), "courses"),
+				"a colleague's course is not sent to a professor who does not teach it: "
+						+ pulled);
+		assertEquals(List.of(), changesFor(pulled.body(), "lectures"), pulled::toString);
+		assertEquals(List.of(), changesFor(pulled.body(), "attendance"), pulled::toString);
 	}
 
 	@Test
-	void aDepartmentsCourseIsReadAndNotChangedByAProfessorWhoDoesNotTeachIt()
-			throws Exception {
+	void aDepartmentsCourseIsNotChangedByAProfessorWhoDoesNotTeachIt() throws Exception {
 
 		Phone teacher = signInWithAPhone("a.cs@sies.edu.in");
 		long lectureID = teacher.key(5310);
@@ -1048,16 +1043,17 @@ class SyncTest {
 		Reply taken = push(colleague, List.of(lectureIntent(colleague.key(5311), COURSE_CS, 11)));
 		assertEquals(0, taken.body().get("accepted").intValue(), taken::toString);
 
-		// /me says so, so the phone shows the course without offering the edits.
+		// /me lists nothing read-only any more, and says which courses each one teaches.
 		Reply me = get(colleague, "/me");
-		assertEquals(List.of(COURSE_CS), SyncJson.courseIdsIn(me.raw(), "readsOnly"), me::toString);
+		assertEquals(List.of(), SyncJson.courseIdsIn(me.raw(), "readsOnly"), me::toString);
+		assertEquals(List.of(), SyncJson.courseIdsIn(me.raw(), "teaches"), me::toString);
 
 		Reply teachers = get(teacher, "/me");
 		assertEquals(List.of(), SyncJson.courseIdsIn(teachers.raw(), "readsOnly"),
-				"the course's own instructor changes it: " + teachers);
+				teachers::toString);
+		assertEquals(List.of(COURSE_CS), SyncJson.courseIdsIn(teachers.raw(), "teaches"),
+				teachers::toString);
 	}
-
-	// ── V54: a professor edits every course their department offers ──────
 
 	/** A Computer Science minor the head made on their phone, coordinated by the head. */
 	private long aDepartmentsCourse() throws Exception {
@@ -1069,6 +1065,14 @@ class SyncTest {
 		return courseID;
 	}
 
+	/** The head makes that professor one of the course's instructors. */
+	private void theHeadAddsAnInstructor(long courseID, long profID) throws Exception {
+		Reply added = push(signInWithAPhone("c.head@sies.edu.in"), List.of(
+				intent("course_instructor", List.of(courseID, profID), "UPSERT",
+						Map.of("courseID", courseID, "profID", profID))));
+		assertEquals(1, added.body().get("accepted").intValue(), added::toString);
+	}
+
 	/** That course as a phone would send it after an edit. */
 	private static Map<String, Object> edited(long courseID, String topic, String department) {
 		Map<String, Object> course = courseRow(courseID, 1003L, "CS-MN1", "MINOR");
@@ -1078,50 +1082,77 @@ class SyncTest {
 	}
 
 	@Test
-	void aProfessorEditsTheirDepartmentsCourseAndWhoTeachesIt() throws Exception {
+	void aProfessorEditsOnlyTheCoursesTheyTeach() throws Exception {
 
 		long courseID = aDepartmentsCourse();
 		Phone colleague = aColleagueWhoTeachesNothing();
 
-		Reply pushed = push(colleague, List.of(edited(courseID, "Programming in C",
+		// Not yet theirs: neither the course nor who teaches it.
+		Reply refused = push(colleague, List.of(edited(courseID, "Programming in C",
 						"COMPUTER_SCIENCE"),
 				intent("course_instructor", List.of(courseID, 1004L), "UPSERT",
 						Map.of("courseID", courseID, "profID", 1004L))));
+		assertEquals(0, refused.body().get("accepted").intValue(), refused::toString);
+		assertEquals(0, count("SELECT count(*) FROM courses WHERE course_id = " + courseID
+				+ " AND course_topic = 'Programming in C'"));
 
-		assertEquals(2, pushed.body().get("accepted").intValue(), pushed::toString);
+		// Once the head makes them an instructor, it is.
+		theHeadAddsAnInstructor(courseID, 1004L);
+
+		Reply pushed = push(colleague, List.of(edited(courseID, "Programming in C",
+				"COMPUTER_SCIENCE")));
+		assertEquals(1, pushed.body().get("accepted").intValue(), pushed::toString);
 		assertEquals(1, count("SELECT count(*) FROM courses WHERE course_id = " + courseID
 				+ " AND course_topic = 'Programming in C'"));
-		assertEquals(1, count("SELECT count(*) FROM course_instructor WHERE course_id = "
-				+ courseID + " AND prof_id = 1004"));
 	}
 
 	@Test
-	void aProfessorKeepsTheirDepartmentsCourseInTheDepartment() throws Exception {
+	void aProfessorLinksTheirDepartmentsBatchOnlyToACourseTheyTeach() throws Exception {
+
+		long courseID = aDepartmentsCourse();
+		anOpenElectiveAndAnotherDepartmentsBatch();
+		Phone colleague = aColleagueWhoTeachesNothing();
+
+		// Their department's batch, the head's course: which batches sit a course is its
+		// roll, and a colleague's roll is not theirs to change (V68).
+		Reply refused = push(colleague, List.of(link(courseID, 5960L)));
+		assertEquals(0, refused.body().get("accepted").intValue(), refused::toString);
+		assertEquals(0, count("SELECT count(*) FROM course_batch_map WHERE course_id = "
+				+ courseID));
+
+		theHeadAddsAnInstructor(courseID, 1004L);
+
+		Reply linked = push(colleague, List.of(link(courseID, 5960L)));
+		assertEquals(1, linked.body().get("accepted").intValue(), linked::toString);
+	}
+
+	@Test
+	void aProfessorAddsNoCourseAndMovesNone() throws Exception {
 
 		long courseID = aDepartmentsCourse();
 		Phone colleague = aColleagueWhoTeachesNothing();
+		theHeadAddsAnInstructor(courseID, 1004L);
 
-		// Moving it to Chemistry would put it out of the department's reach.
+		// Moving the course they teach to Chemistry is the head's to do, not theirs.
 		Reply moved = push(colleague, List.of(edited(courseID, "Values", "CHEMISTRY")));
 		assertEquals(0, moved.body().get("accepted").intValue(), moved::toString);
 		assertEquals(1, count("SELECT count(*) FROM courses WHERE course_id = " + courseID
 				+ " AND offering_department = 'COMPUTER_SCIENCE'"));
 
-		// V55: a course added for the department, coordinated by somebody else.
-		long added = colleague.key(5401);
-		Reply adding = push(colleague, List.of(intent("courses", List.of(added), "UPSERT",
-				courseRow(added, 1003L, "CS-MN2", "MINOR"))));
-		assertEquals(1, adding.body().get("accepted").intValue(), adding::toString);
+		// No new course, not even one they would coordinate themselves.
+		long own = colleague.key(5401);
+		Reply adding = push(colleague, List.of(intent("courses", List.of(own), "UPSERT",
+				courseRow(own, 1004L, "CS-MN2", "MINOR"))));
+		assertEquals(0, adding.body().get("accepted").intValue(), adding::toString);
 
-		// And not one for another department.
-		long elsewhere = colleague.key(5402);
-		Map<String, Object> chemistryMinor = courseRow(elsewhere, 1002L, "CH-MN2", "MINOR");
-		chemistryMinor.put("offeringDepartment", "CHEMISTRY");
-		Reply refused = push(colleague, List.of(intent("courses", List.of(elsewhere), "UPSERT",
-				chemistryMinor)));
-		assertEquals(0, refused.body().get("accepted").intValue(), refused::toString);
+		long forSomebodyElse = colleague.key(5402);
+		Reply other = push(colleague, List.of(intent("courses", List.of(forSomebodyElse),
+				"UPSERT", courseRow(forSomebodyElse, 1003L, "CS-MN3", "MINOR"))));
+		assertEquals(0, other.body().get("accepted").intValue(), other::toString);
+		assertEquals(0, count("SELECT count(*) FROM courses "
+				+ "WHERE course_code IN ('CSMN2', 'CSMN3')"));
 
-		// And another department's course is not theirs to edit at all.
+		// And another department's professor edits none of it.
 		Reply chemistry = push(signInWithAPhone("b.chem@sies.edu.in"),
 				List.of(edited(courseID, "Chemistry for programmers", "COMPUTER_SCIENCE")));
 		assertEquals(0, chemistry.body().get("accepted").intValue(), chemistry::toString);
@@ -1469,6 +1500,65 @@ class SyncTest {
 	}
 
 	@Test
+	void aStudentIsRemovedWhollyOrNotAtAll() throws Exception {
+
+		// R28. A Computer Science student with a Chemistry minor, marked in a lecture of each
+		// department. The head of Computer Science removes them from a phone, which sends the
+		// marks, the enrolment and the record as separate rows. The Chemistry mark is not the
+		// head's to delete, so the record cannot go either; applied one by one, the Computer
+		// Science mark went anyway and the student stayed without it.
+		Phone head = signInWithAPhone("c.head@sies.edu.in");
+		long student = head.key(710);
+
+		postgres.asSuperuser("""
+				INSERT INTO students (student_id, name, pronouns, email) VALUES
+				    (%1$d, 'M MINOR', 'they/them', NULL);
+				INSERT INTO student_year
+				    (student_id, academic_year, roll_no, year, stream, major_dept, minor_dept,
+				     semester) VALUES
+				    (%1$d, 2025, 'CS-FY-071', 'FY', 'BSc_unaided', 'COMPUTER_SCIENCE',
+				     'CHEMISTRY', 1);
+				INSERT INTO lectures
+				    (lecture_id, course_id, batch_id, start_at, start_zone, end_at, end_zone) VALUES
+				    (4701, 3001, NULL, '2025-07-14 09:00:00+05:30', 'Asia/Kolkata',
+				                       '2025-07-14 10:00:00+05:30', 'Asia/Kolkata'),
+				    (4702, 3002, NULL, '2025-07-14 11:00:00+05:30', 'Asia/Kolkata',
+				                       '2025-07-14 12:00:00+05:30', 'Asia/Kolkata');
+				INSERT INTO attendance (lecture_id, student_id, present) VALUES
+				    (4701, %1$d, true), (4702, %1$d, true);
+				""".formatted(student));
+
+		Reply removed = push(head, List.of(
+				intent("attendance", List.of(4701L, student), "DELETE", null),
+				intent("attendance", List.of(4702L, student), "DELETE", null),
+				intent("student_year", List.of(student, (long) SESSION), "DELETE", null),
+				intent("students", List.of(student), "DELETE", null)));
+
+		assertEquals(200, removed.status(), removed::toString);
+		assertEquals(0, removed.body().get("accepted").intValue(), removed::toString);
+		assertEquals(4, removed.body().get("rejected").size(), removed::toString);
+		assertTrue(removed.body().get("rejected").get(0).get("reason").stringValue()
+				.contains("none of it was made"), removed::toString);
+
+		assertEquals(1, count("SELECT count(*) FROM students WHERE student_id = " + student));
+		assertEquals(2, count("SELECT count(*) FROM attendance WHERE student_id = " + student),
+				"both marks are still there, the head's own department's included");
+		assertEquals(1, count("SELECT count(*) FROM student_year WHERE student_id = "
+				+ student));
+
+		// A student with nothing elsewhere still goes, as a whole.
+		postgres.asSuperuser("DELETE FROM attendance WHERE lecture_id = 4702");
+
+		Reply again = push(head, List.of(
+				intent("attendance", List.of(4701L, student), "DELETE", null),
+				intent("student_year", List.of(student, (long) SESSION), "DELETE", null),
+				intent("students", List.of(student), "DELETE", null)));
+
+		assertEquals(3, again.body().get("accepted").intValue(), again::toString);
+		assertEquals(0, count("SELECT count(*) FROM students WHERE student_id = " + student));
+	}
+
+	@Test
 	void theHeadOfDepartmentMayAddAndRemoveTheirOwnStudents() throws Exception {
 
 		// V20. The roll was the office's alone, so a head of department could read their
@@ -1534,13 +1624,18 @@ class SyncTest {
 				intent("student_year", List.of(student, (long) SESSION), "DELETE", null),
 				intent("students", List.of(student), "DELETE", null)));
 
-		// The enrolment goes; the student is held down by the appointment.
-		assertEquals(1, refused.body().get("accepted").intValue(), refused::toString);
+		// The student is held down by the appointment, and so the enrolment stays too: a
+		// student is removed whole or not at all (R28).
+		assertEquals(0, refused.body().get("accepted").intValue(), refused::toString);
+		assertEquals(2, refused.body().get("rejected").size(), refused::toString);
+		assertEquals(1, count("SELECT count(*) FROM student_year WHERE student_id = "
+				+ student), "the enrolment is still there");
 
-		var rejection = refused.body().get("rejected").get(0);
+		var rejection = refused.body().get("rejected").get(1);
 		String reason = rejection.get("reason").stringValue();
 
 		assertEquals("students", rejection.get("table").stringValue());
+		assertTrue(reason.contains("none of it was made"), reason);
 		assertTrue(reason.contains("class representative"),
 				"the sentence names what is in the way, not a constraint: " + reason);
 		assertFalse(reason.contains("fkey"), "and never a constraint name: " + reason);

@@ -59,7 +59,7 @@ public class FragmentCourseList extends Fragment {
 				// Read rather than refused: a class representative needs to see who teaches
 				// the course they mark and which batches sit it. An IKS or VEC course is
 				// shown the same way to everybody but an administrator (V46), and so is
-				// another department's course to a professor (V54).
+				// a course a professor does not teach (V68).
 				if (!viewModel.mayEditCourse(course)) {
 					showReadOnly(course);
 					return;
@@ -89,7 +89,7 @@ public class FragmentCourseList extends Fragment {
 
 		FloatingActionButton fab = view.findViewById(R.id.fabAddCourse);
 
-		// A professor adds courses to their own department (V55).
+		// A head, the office or an administrator; not a professor who is not a head (V68).
 		if (viewModel.mayAddCourse()) {
 			// The FAB lives inside a ViewPager2 page, so navigation must go through the parent
 			// fragment's NavController rather than this view's.
