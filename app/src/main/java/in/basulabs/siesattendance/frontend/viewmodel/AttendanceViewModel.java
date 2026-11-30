@@ -58,6 +58,7 @@ import in.basulabs.siesattendance.backend.pojo.StudentLectureMark;
 import in.basulabs.siesattendance.backend.stats.StatsFilter;
 import in.basulabs.siesattendance.backend.stats.StatsQueryBuilder;
 import in.basulabs.siesattendance.backend.pojo.StudentWithYear;
+import in.basulabs.siesattendance.backend.util.AttendanceExportFile;
 import in.basulabs.siesattendance.backend.util.AttendanceExporter;
 import in.basulabs.siesattendance.backend.util.AttendanceRecordImporter;
 import in.basulabs.siesattendance.backend.util.BreakdownFilter;
@@ -1092,7 +1093,7 @@ public class AttendanceViewModel extends AndroidViewModel {
 		// should not sit in front of the screen's own queries.
 		FILE_TASK_EXECUTOR.execute(() -> {
 			try {
-				AttendanceExporter.Summary summary = AttendanceExporter.export(
+				AttendanceExporter.Summary summary = AttendanceExportFile.export(
 						getApplication(), destination, academicYear, thresholdPercent,
 						new ArrayList<>(groups), filter);
 				exportResult.postValue(summary);

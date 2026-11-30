@@ -3,11 +3,18 @@ package in.basulabs.siesattendance.server.web;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -21,11 +28,14 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import in.basulabs.siesattendance.backend.AuditAction;
+import in.basulabs.siesattendance.backend.CourseType;
 import in.basulabs.siesattendance.backend.Department;
 import in.basulabs.siesattendance.backend.Division;
 import in.basulabs.siesattendance.backend.EnumLookup;
 import in.basulabs.siesattendance.backend.Stream;
 import in.basulabs.siesattendance.backend.Year;
+import in.basulabs.siesattendance.backend.util.AttendanceExporter;
+import in.basulabs.siesattendance.backend.util.CourseGroup;
 import in.basulabs.siesattendance.backend.util.ExportFilter;
 import in.basulabs.siesattendance.server.security.AuditLog;
 import in.basulabs.siesattendance.server.sql.BoundStatement;
@@ -121,6 +131,213 @@ public final class ExportController {
 			throw new ApiException(400, "bad_dates", "The 'to' date is before the 'from' date.");
 		}
 
+		Collected collected = collect(actor, academicYear, filter);
+
+		return new ExportResponse(academicYear, collected.described(), collected.courseCount(),
+				collected.rows().size(), collected.rows());
+	}
+
+	// ── The register as a spreadsheet, for the web console ──────────────
+
+	/**
+	 * A course the caller may export, for the console's picker.
+	 * <p>
+	 * The id is a string. Course ids are structured and run past 2^53, where a JSON number
+	 * read by a browser is rounded to the nearest double: the console then asked for courses
+	 * that do not exist, and was told they were not the caller's to export.
+	 */
+	public record ExportableCourse(@NonNull String courseId, @NonNull String courseCode,
+	                               @NonNull String courseTopic, @NonNull String department,
+	                               @NonNull String departmentLabel, @NonNull String year,
+	                               @NonNull String stream, @NonNull String courseType,
+	                               boolean discontinued) {
+	}
+
+	/** A group sheet: a name and the codes of the courses it totals. */
+	public record GroupBody(@Nullable String name, @Nullable List<String> courseCodes) {
+	}
+
+	/**
+	 * What the console's export form sends: the phone's export screen, field for field.
+	 *
+	 * @param threshold the defaulter line in percent, or null for no shading
+	 */
+	public record WorkbookBody(int academicYear, @Nullable List<String> courses,
+	                           @Nullable List<String> divisions, @Nullable String from,
+	                           @Nullable String to, @Nullable Integer threshold,
+	                           @Nullable List<GroupBody> groups) {
+	}
+
+	/**
+	 * The courses the caller may export for a session, ordered the way the phone's picker
+	 * groups them: by department, then year, then code.
+	 */
+	@GetMapping("/courses")
+	@NonNull
+	public List<ExportableCourse> courses(@RequestParam("year") int academicYear,
+	                                      @NonNull HttpServletRequest http) throws SQLException {
+
+		RequestActor actor = RequestActor.of(http);
+
+		return database.inTransaction(actor, connection -> {
+
+			List<ExportableCourse> out = new ArrayList<>();
+
+			try (PreparedStatement statement = connection.prepareStatement(
+					"SELECT c.course_id, c.course_code, c.course_topic, "
+							+ "       c.offering_department::text AS department, "
+							+ "       c.year::text AS year, c.stream::text AS stream, "
+							+ "       c.course_type::text AS course_type, "
+							+ "       c.date_discontinued IS NOT NULL AS discontinued "
+							+ "FROM courses c "
+							+ "WHERE c.course_id IN (SELECT * FROM exportable_courses(?))")) {
+
+				statement.setInt(1, academicYear);
+
+				try (ResultSet results = statement.executeQuery()) {
+					while (results.next()) {
+						out.add(new ExportableCourse(
+								Long.toString(results.getLong("course_id")),
+								results.getString("course_code"),
+								results.getString("course_topic"),
+								results.getString("department"),
+								label(Department.class, results.getString("department")),
+								label(Year.class, results.getString("year")),
+								label(Stream.class, results.getString("stream")),
+								label(CourseType.class, results.getString("course_type")),
+								results.getBoolean("discontinued")));
+					}
+				}
+			}
+
+			out.sort(java.util.Comparator
+					.comparingInt((ExportableCourse c) -> ordinal(Department.class, c.department()))
+					.thenComparingInt(c -> ordinal(Year.class, c.year()))
+					.thenComparing(ExportableCourse::courseCode, String.CASE_INSENSITIVE_ORDER));
+			return out;
+		});
+	}
+
+	/**
+	 * The register as the phone writes it: an .ods with the overall sheet, a sheet per group
+	 * and the defaulters shaded. The rows are this endpoint's {@code GET}'s, under the same
+	 * rules and with the same audit entry; only the shape of the answer differs.
+	 */
+	@PostMapping("/workbook")
+	@NonNull
+	public ResponseEntity<byte[]> workbook(@RequestBody @NonNull WorkbookBody body,
+	                                       @NonNull HttpServletRequest http)
+			throws SQLException, IOException {
+
+		RequestActor actor = RequestActor.of(http);
+
+		ExportFilter filter = new ExportFilter();
+		filter.from = date(body.from(), "from");
+		filter.to = date(body.to(), "to");
+
+		// Strings, for the reason ExportableCourse gives.
+		filter.courseIDs.addAll(ids(body.courses() == null ? null
+				: String.join(",", body.courses().stream()
+				.filter(java.util.Objects::nonNull).toList())));
+		filter.divisions.addAll(constants(Division.class,
+				body.divisions() == null ? null : String.join(",", body.divisions()),
+				"divisions"));
+
+		if (filter.from != null && filter.to != null && filter.to.isBefore(filter.from)) {
+			throw new ApiException(400, "bad_dates", "The 'to' date is before the 'from' date.");
+		}
+
+		Integer threshold = body.threshold();
+
+		if (threshold != null && (threshold < 0 || threshold > 100)) {
+			throw new ApiException(400, "bad_threshold",
+					"The threshold is a percentage from 0 to 100: " + threshold);
+		}
+
+		List<CourseGroup> groups = new ArrayList<>();
+
+		if (body.groups() != null) {
+			for (GroupBody given : body.groups()) {
+
+				if (given == null) {
+					continue;
+				}
+
+				String name = given.name() == null || given.name().isBlank()
+						? "Group " + (groups.size() + 1) : given.name().trim();
+				CourseGroup group = new CourseGroup(name);
+
+				if (given.courseCodes() != null) {
+					for (String code : given.courseCodes()) {
+						if (code != null && !code.isBlank()) {
+							group.courseCodes.add(code.trim());
+						}
+					}
+				}
+
+				// An empty group would be an empty sheet; the phone drops them too.
+				if (group.isUsable()) {
+					groups.add(group);
+				}
+			}
+		}
+
+		Collected collected = collect(actor, body.academicYear(), filter);
+
+		List<AttendanceExporter.Figures> figures = new ArrayList<>(collected.rows().size());
+
+		for (Row row : collected.rows()) {
+			figures.add(new AttendanceExporter.Figures(row.studentID(), row.rollNo(),
+					row.studentName(), row.courseID(), row.courseCode(),
+					Math.toIntExact(row.held()), Math.toIntExact(row.attended())));
+		}
+
+		AttendanceExporter.Workbook workbook = AttendanceExporter.build(figures,
+				body.academicYear(),
+				threshold == null ? AttendanceExporter.NO_THRESHOLD : threshold, groups, filter);
+
+		java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+		workbook.writeTo(out);
+
+		AttendanceExporter.Summary summary = workbook.summary;
+
+		return ResponseEntity.ok()
+				.contentType(MediaType.parseMediaType(AttendanceExporter.MEDIA_TYPE))
+				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+						.filename(AttendanceExporter.suggestedFileName(body.academicYear()))
+						.build().toString())
+				// What the phone says in its dialog afterwards, for the console to say too.
+				.header("X-Export-Students", Integer.toString(summary.students))
+				.header("X-Export-Courses", Integer.toString(summary.courses))
+				.header("X-Export-Defaulters", Integer.toString(summary.defaulters))
+				.body(out.toByteArray());
+	}
+
+	// ── Both shapes ─────────────────────────────────────────────────────
+
+	/** The rows of an export, with the sentence and the count that go beside them. */
+	private record Collected(@NonNull String described, int courseCount,
+	                         @NonNull List<Row> rows) {
+	}
+
+	/**
+	 * Narrows {@code filter} to what the caller may export, runs it and writes the audit entry.
+	 */
+	@NonNull
+	private Collected collect(@NonNull RequestActor actor, int academicYear,
+	                          @NonNull ExportFilter asked) throws SQLException {
+
+		// A copy, because the course list is narrowed below and the caller's filter is still
+		// what the workbook describes on its face: "all courses" rather than "12 selected".
+		ExportFilter filter = new ExportFilter();
+		filter.from = asked.from;
+		filter.to = asked.to;
+		filter.courseIDs.addAll(asked.courseIDs);
+		filter.departments.addAll(asked.departments);
+		filter.years.addAll(asked.years);
+		filter.streams.addAll(asked.streams);
+		filter.divisions.addAll(asked.divisions);
+
 		// The filter is described before the course list is narrowed, so the sentence says what
 		// was asked for. What was actually returned is courseCount and rowCount beside it.
 		String described = filter.describe();
@@ -151,7 +368,7 @@ public final class ExportController {
 				AuditLog.record(connection, AuditAction.EXPORT, entry(academicYear, described,
 						0, 0));
 
-				return new ExportResponse(academicYear, described, 0, 0, List.of());
+				return new Collected(described, 0, List.of());
 			}
 
 			List<Row> rows = run(connection, academicYear, filter);
@@ -161,10 +378,10 @@ public final class ExportController {
 			AuditLog.record(connection, AuditAction.EXPORT,
 					entry(academicYear, described, filter.courseIDs.size(), rows.size()));
 
-			return new ExportResponse(academicYear, described, filter.courseIDs.size(),
-					rows.size(), rows);
+			return new Collected(described, filter.courseIDs.size(), rows);
 		});
 	}
+
 
 	/**
 	 * What goes in the audit entry.
@@ -242,6 +459,28 @@ public final class ExportController {
 	}
 
 	// ── Parameters ───────────────────────────────────────────────────────
+
+	/** A stored enum constant's label, or the stored text when this build does not know it. */
+	@NonNull
+	private static <E extends Enum<E>> String label(@NonNull Class<E> type,
+	                                                @Nullable String stored) {
+
+		if (stored == null) {
+			return "";
+		}
+
+		E value = EnumLookup.find(type, stored);
+		return value == null ? stored : value.toString();
+	}
+
+	/** Where a constant sorts, by name or by label, with anything unknown last. */
+	private static <E extends Enum<E>> int ordinal(@NonNull Class<E> type,
+	                                               @Nullable String stored) {
+
+		E value = stored == null ? null : EnumLookup.find(type, stored);
+		return value == null ? Integer.MAX_VALUE : value.ordinal();
+	}
+
 
 	@Nullable
 	private static LocalDate date(@Nullable String raw, @NonNull String name) {

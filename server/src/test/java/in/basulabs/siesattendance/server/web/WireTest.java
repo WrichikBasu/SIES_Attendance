@@ -684,6 +684,121 @@ class WireTest {
 				"an empty allowance must mean nothing, not an unrestricted query");
 	}
 
+	// ── The export as a spreadsheet, for the console ─────────────────────
+
+	@Test
+	void theConsoleOffersAProfessorOnlyTheCoursesTheyMayExport() throws Exception {
+
+		Reply reply = get("/export/courses?year=" + SESSION,
+				tokenFor("a.cs@sies.edu.in", "STAFF"), null);
+
+		assertEquals(200, reply.status(), reply::toString);
+		assertEquals(1, reply.body().size(), reply::toString);
+		// A string: a structured id past 2^53 would be rounded by a browser reading a number.
+		assertEquals(Long.toString(COURSE_CS),
+				reply.body().get(0).get("courseId").stringValue());
+		assertEquals("CS101", reply.body().get(0).get("courseCode").stringValue(),
+				"stored canonical, which is what a group names it by");
+		assertEquals("COMPUTER_SCIENCE", reply.body().get(0).get("department").stringValue());
+		assertEquals("CS", reply.body().get(0).get("departmentLabel").stringValue(),
+				"the picker is grouped under the label, not the stored constant");
+	}
+
+	@Test
+	void theWorkbookIsTheRegisterAsTheAppWritesIt() throws Exception {
+
+		HttpResponse<byte[]> response = workbook(tokenFor("a.cs@sies.edu.in", "STAFF"),
+				json("academicYear", SESSION, "threshold", 75,
+						"groups", List.of(Map.of("name", "Core",
+								"courseCodes", List.of("CS101")))));
+
+		assertEquals(200, response.statusCode(), () -> new String(response.body(),
+				StandardCharsets.UTF_8));
+		assertEquals("application/vnd.oasis.opendocument.spreadsheet",
+				response.headers().firstValue("Content-Type").orElse(""));
+		assertTrue(response.headers().firstValue("Content-Disposition").orElse("")
+				.contains("attendance-2025-26.ods"));
+		assertEquals("1", response.headers().firstValue("X-Export-Students").orElse(""));
+		assertEquals("1", response.headers().firstValue("X-Export-Courses").orElse(""));
+
+		String content = odsContent(response.body());
+
+		// Twice: a column on the overall sheet and on the group's, which means the group
+		// matched the course by its code rather than coming out an empty sheet.
+		assertEquals(2, content.split("<text:p>CS101</text:p>", -1).length - 1, content);
+		assertTrue(content.contains("table:name=\"Core\""), "the group is its own sheet");
+		assertTrue(content.contains("All courses and students for the session"),
+				"nothing chosen is described as the whole session, as the phone does");
+
+		assertEquals(1, count("SELECT count(*) FROM audit_log WHERE action = 'EXPORT'"),
+				"the workbook is an export, and audited as one");
+	}
+
+	@Test
+	void theWorkbookRefusesACourseThatIsNotYours() throws Exception {
+
+		HttpResponse<byte[]> response = workbook(tokenFor("a.cs@sies.edu.in", "STAFF"),
+				json("academicYear", SESSION, "courses", List.of(Long.toString(COURSE_CHEM))));
+
+		assertEquals(403, response.statusCode());
+		assertTrue(new String(response.body(), StandardCharsets.UTF_8)
+				.contains("not_yours_to_export"));
+		assertEquals(0, count("SELECT count(*) FROM audit_log WHERE action = 'EXPORT'"));
+	}
+
+	@Test
+	void aCourseIdPastTheBrowsersPrecisionComesBackExactly() throws Exception {
+
+		// Structured ids run past 2^53; this one is not a double. The console must get the
+		// digits it sends back, or the export names a course that does not exist.
+		long big = 371456155337097217L;
+		assertTrue((long) (double) big != big, "the test id must be one a double cannot hold");
+
+		postgres.asSuperuser("UPDATE courses SET course_id = " + big
+				+ " WHERE course_id = " + COURSE_CS);
+
+		String token = tokenFor("c.head@sies.edu.in", "STAFF");
+		Reply courses = get("/export/courses?year=" + SESSION, token, null);
+
+		assertEquals(200, courses.status(), courses::toString);
+		assertEquals(Long.toString(big), courses.body().get(0).get("courseId").stringValue());
+
+		HttpResponse<byte[]> response = workbook(token, json("academicYear", SESSION,
+				"courses", List.of(courses.body().get(0).get("courseId").stringValue())));
+
+		assertEquals(200, response.statusCode(), () -> new String(response.body(),
+				StandardCharsets.UTF_8));
+	}
+
+	private HttpResponse<byte[]> workbook(String token, String body) throws Exception {
+
+		return HTTP.send(HttpRequest
+						.newBuilder(URI.create("http://localhost:" + port + Api.V1
+								+ "/export/workbook"))
+						.header("Content-Type", "application/json")
+						.header("Authorization", "Bearer " + token)
+						.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+						.build(),
+				HttpResponse.BodyHandlers.ofByteArray());
+	}
+
+	/** The content.xml of an .ods, which holds every sheet. */
+	private static String odsContent(byte[] ods) throws IOException {
+
+		try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+				new java.io.ByteArrayInputStream(ods))) {
+
+			java.util.zip.ZipEntry entry;
+
+			while ((entry = zip.getNextEntry()) != null) {
+				if ("content.xml".equals(entry.getName())) {
+					return new String(zip.readAllBytes(), StandardCharsets.UTF_8);
+				}
+			}
+		}
+		throw new AssertionError("no content.xml in the workbook");
+	}
+
 	@Test
 	void anExportLeavesAnEntryNamingTheFilterAndTheCounts() throws Exception {
 

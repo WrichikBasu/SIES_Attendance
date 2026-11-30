@@ -642,6 +642,8 @@ GET  /sync/pull?since=&limit=             a snapshot, or changes since the water
 GET  /sync/keys?table=&after=&limit=      the keys of every row in a table the account may read
 
 GET  /export                              a register, as JSON rows
+GET  /export/courses?year=                the courses you may export, for the console's picker
+POST /export/workbook                     the same register as the phone's .ods (console)
 POST /roster?year=                        a roster CSV (professors for their own department,
                                           heads for theirs, the office and admins for any)
 POST /attendance/import?dryRun=           an attendance sheet: preview (true) or import (false)
@@ -677,7 +679,11 @@ an account is locked, and each address gets `LOGIN_ATTEMPTS` tries per five minu
 
 ## The web console
 
-`/console.html` holds the Accounts, Data, Representatives, Import and Audit trail panels. Import
+`/console.html` holds the Accounts, Data, Representatives, Import, Export and Audit trail panels.
+Export is the app's export screen: session, dates, a table of courses per department,
+divisions, the defaulter threshold and course groups. It downloads the same `.ods`, built by the
+app's own `AttendanceExporter` from the rows of `/export`, under the same rules and with the same
+audit entry, so a professor gets their own courses' registers and nobody else's. Import
 has a student import (pick the session, choose the file) and an attendance import (preview, then
 import), each with its CSV format written out; for an admin, it also imports a `.siesbak`
 (preview, then import) and exports one. Only the staff

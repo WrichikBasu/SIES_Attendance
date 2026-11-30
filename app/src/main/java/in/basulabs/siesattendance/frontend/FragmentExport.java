@@ -114,8 +114,7 @@ public class FragmentExport extends Fragment {
 			{50, 60, 75, 80, AttendanceExporter.NO_THRESHOLD};
 
 	private final ActivityResultLauncher<String> picker = registerForActivityResult(
-			new ActivityResultContracts.CreateDocument(
-					"application/vnd.oasis.opendocument.spreadsheet"), uri -> {
+			new ActivityResultContracts.CreateDocument(AttendanceExporter.MEDIA_TYPE), uri -> {
 				if (uri != null) {
 					startExport(uri);
 				}

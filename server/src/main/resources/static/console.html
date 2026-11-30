@@ -173,6 +173,37 @@
         font-variant-numeric: tabular-nums; }
     .progress progress { display: block; width: 100%; max-width: 28rem; height: 0.6rem;
         margin-top: 0.3rem; accent-color: var(--accent); }
+    .picker { border: 1px solid var(--line); border-radius: 7px; max-height: 26rem;
+        overflow-y: auto; margin-top: 0.6rem; }
+    .picker details > summary { list-style: none; cursor: pointer; display: flex;
+        align-items: center; gap: 0.5rem; padding: 0.45rem 0.7rem;
+        border-bottom: 1px solid var(--line); }
+    .picker details > summary::-webkit-details-marker { display: none; }
+    .picker details > summary::before { content: "\25B8"; color: var(--ink-3);
+        width: 0.8rem; transition: transform 0.12s; }
+    .picker details[open] > summary::before { transform: rotate(90deg); }
+    .picker .dept > summary { font-weight: 600; background: var(--bg); }
+    .picker summary .count { margin-left: auto; font-size: 0.8rem; color: var(--ink-3);
+        font-weight: 400; font-variant-numeric: tabular-nums; }
+    .picker input[type=checkbox], .checks input[type=checkbox] { width: auto; margin: 0; }
+    .picker table { font-size: 0.875rem; }
+    .picker th { position: sticky; top: 0; background: var(--card); }
+    .picker th:first-child, .picker td:first-child { width: 2.4rem; padding-left: 1.5rem; }
+    .picker tbody tr { cursor: pointer; }
+    .picker tbody tr:hover { background: var(--bg); }
+    .picker tbody tr.chosen { background: #eef6f7; }
+    .picker td { vertical-align: middle; }
+    .picker td.code { font-weight: 600; white-space: nowrap; }
+    .picker tbody tr:last-child td { border-bottom: 1px solid var(--line); }
+    .checks { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+    .checks label { display: flex; align-items: center; gap: 0.4rem; margin: 0;
+        font-size: 0.9rem; color: var(--ink); cursor: pointer; }
+    .group { border: 1px solid var(--line); border-radius: 7px; padding: 0.7rem;
+        margin-top: 0.6rem; }
+    .group .row { margin-bottom: 0.5rem; align-items: flex-end; }
+    .group .row > div.fixed { flex: 0 0 auto; }
+    .summary { white-space: pre-line; background: var(--bg); border: 1px solid var(--line);
+        border-radius: 7px; padding: 0.7rem 0.8rem; font-size: 0.9rem; margin: 0 0 0.9rem; }
 </style>
 </head>
 <body>
@@ -188,6 +219,7 @@
         <button id="tabData" data-panel="data">Data</button>
         <button id="tabReps" data-panel="reps">Representatives</button>
         <button id="tabImport" data-panel="import">Import</button>
+        <button id="tabExport" data-panel="export">Export</button>
         <button id="tabAudit" data-panel="audit">Audit trail</button>
     </nav>
 </header>
@@ -419,6 +451,69 @@
             </div>
             <button id="backupExport">Export</button>
             <div id="exportProgress" class="progress" hidden><span></span><progress></progress></div>
+        </section>
+    </div>
+
+    <!-- ── Export ────────────────────────────────────────────────── -->
+    <!-- The phone's export screen, section for section, and the same .ods out of it: the
+         server builds the workbook with the app's own code, from the rows of /export. -->
+    <div id="panelExport" hidden>
+
+        <section>
+            <h2>Export attendance</h2>
+            <p class="note">One row per student and a pair of columns per course: lectures held and attended. Nothing chosen below means the whole session.</p>
+            <div class="row">
+                <div><label for="exportSession">Session</label>
+                     <select id="exportSession"></select></div>
+                <div><label for="exportFrom">From date</label>
+                     <input id="exportFrom" type="date"></div>
+                <div><label for="exportTo">To date</label>
+                     <input id="exportTo" type="date"></div>
+            </div>
+        </section>
+
+        <section>
+            <h2>Courses to include</h2>
+            <p class="note">Leave empty to include every course.</p>
+            <div class="row">
+                <div><label for="exportSearch">Search</label>
+                     <input id="exportSearch" type="search"
+                            placeholder="Code, topic, department or stream"></div>
+            </div>
+            <div class="actions">
+                <button class="quiet" id="exportSelectAll" type="button">Select all</button>
+                <button class="quiet" id="exportClear" type="button">Clear</button>
+            </div>
+            <div class="picker" id="exportCourses" hidden></div>
+            <p class="note after" id="exportNoCourses" hidden></p>
+        </section>
+
+        <section>
+            <h2>Divisions</h2>
+            <p class="note">Optional. Only BSc and BA have divisions.</p>
+            <div class="checks" id="exportDivisions"></div>
+        </section>
+
+        <section>
+            <h2>Defaulter threshold</h2>
+            <div class="row">
+                <div><label for="exportThreshold">Shade students</label>
+                     <select id="exportThreshold"></select></div>
+            </div>
+        </section>
+
+        <section>
+            <h2>Course groups</h2>
+            <p class="note">Optional. Each group gets its own sheet.</p>
+            <div id="exportGroups"></div>
+            <button class="quiet" id="exportAddGroup" type="button">Add a group</button>
+        </section>
+
+        <section>
+            <h2>Export</h2>
+            <div class="summary" id="exportSummary"></div>
+            <button id="exportRun">Export data (.ods)</button>
+            <div id="exportRunning" class="progress" hidden><span>The server is putting the sheet together…</span><progress></progress></div>
         </section>
     </div>
 
@@ -731,8 +826,10 @@ function forget() {
     $("panelData").hidden = true;
     $("panelReps").hidden = true;
     $("panelImport").hidden = true;
+    $("panelExport").hidden = true;
     $("panelAudit").hidden = true;
     $("signInCard").hidden = false;
+    exportLoaded = null;
     $("live").textContent = "";
 }
 
@@ -806,6 +903,12 @@ async function opened() {
     fill($("repSession"), sessions.length ? sessions : [""],
         sessions.length ? null : ["No session on file"]);
 
+    // Every account may ask; what comes back is exportable_courses(), so a professor sees
+    // the courses they teach and a head their department's. The panel says so when that is
+    // none at all.
+    fill($("exportSession"), sessions.length ? sessions : [""],
+        sessions.length ? sessions.map(sessionLabel) : ["No session on file"]);
+
     $("tabs").hidden = false;
 
     // Land somewhere that exists: the panel from before, if it is still this account's,
@@ -843,6 +946,7 @@ function show(which) {
     $("panelData").hidden = which !== "data";
     $("panelReps").hidden = which !== "reps";
     $("panelImport").hidden = which !== "import";
+    $("panelExport").hidden = which !== "export";
     $("panelAudit").hidden = which !== "audit";
 
     refresh();
@@ -901,6 +1005,12 @@ async function refresh(quietly) {
             await loadTables(!quietly);
         } else if (panel === "reps") {
             await loadRoll();
+        } else if (panel === "export") {
+            // Loaded once per session chosen, not on the poll: reloading the list would
+            // close the sections somebody opened and lose their place in it.
+            if (!quietly) {
+                await loadExportCourses();
+            }
         } else if (panel === "import" || panel === null) {
             // Nothing to poll: an import is something somebody does, and reloading the
             // panel under them would throw away a preview they are reading.
@@ -2459,6 +2569,461 @@ function trailRow(entry) {
 
 $("trailMore").addEventListener("click", () =>
     loadTrail(trailCursor).catch((e) => say(e.message, false)));
+
+// ── Export ───────────────────────────────────────────────────────────
+//
+// The phone's export screen. The rows, the rules and the workbook are all the server's:
+// POST /export/workbook runs the same query as GET /export, under the same policies and with
+// the same audit entry, and writes the sheet with the app's own AttendanceExporter. This page
+// only gathers the choices.
+
+/** "2025-26", the way the phone and the sheet name a session. */
+function sessionLabel(year) {
+    const n = Number(year);
+    return n + "-" + String((n + 1) % 100).padStart(2, "0");
+}
+
+const DIVISIONS = ["A", "B", "C", "D"];
+const THRESHOLDS = [50, 60, 75, 80];
+
+/** The session the course list was loaded for, or null when it has not been. */
+let exportLoaded = null;
+let exportCourses = [];
+const exportChosen = new Set();
+const exportOpen = new Set();
+const exportDivisions = new Set();
+let exportGroups = [];
+
+(function bindExport() {
+
+    fill($("exportThreshold"), THRESHOLDS.map(String).concat([""]),
+        THRESHOLDS.map((t) => "Below " + t + "%").concat(["No highlighting"]));
+    $("exportThreshold").value = "75";
+
+    DIVISIONS.forEach((division) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.addEventListener("change", () => {
+            if (box.checked) {
+                exportDivisions.add(division);
+            } else {
+                exportDivisions.delete(division);
+            }
+            exportSummary();
+        });
+        label.append(box, document.createTextNode("Div " + division));
+        $("exportDivisions").appendChild(label);
+    });
+
+    $("exportSession").addEventListener("change", () =>
+        loadExportCourses().catch((e) => say(e.message, false)));
+    $("exportFrom").addEventListener("change", exportSummary);
+    $("exportTo").addEventListener("change", exportSummary);
+    $("exportThreshold").addEventListener("change", exportSummary);
+    $("exportSearch").addEventListener("input", drawExportCourses);
+
+    // Select all and clear cover what the search is showing, as on the phone: "type CS,
+    // select all" picks a department's courses and touches nothing else.
+    $("exportSelectAll").addEventListener("click", () => {
+        visibleExportCourses().forEach((c) => exportChosen.add(c.courseId));
+        exportChanged();
+    });
+    $("exportClear").addEventListener("click", () => {
+        visibleExportCourses().forEach((c) => exportChosen.delete(c.courseId));
+        exportChanged();
+    });
+
+    $("exportAddGroup").addEventListener("click", () => {
+        exportGroups.push({name: "Group " + (exportGroups.length + 1), codes: new Set()});
+        drawExportGroups();
+        exportSummary();
+    });
+
+    $("exportRun").addEventListener("click", runExport);
+})();
+
+/** The course list for the chosen session. A different session starts the choices afresh. */
+async function loadExportCourses() {
+
+    const year = session($("exportSession").value);
+
+    if (year === null) {
+        exportCourses = [];
+    } else if (year !== exportLoaded) {
+        exportCourses = await api("/export/courses?year=" + year);
+    } else {
+        return;
+    }
+
+    exportLoaded = year;
+    exportChosen.clear();
+    exportOpen.clear();
+    exportGroups = [];
+
+    // One department needs no opening, so it comes open.
+    const departments = new Set(exportCourses.map((c) => c.department));
+    if (departments.size === 1) {
+        exportOpen.add(Array.from(departments)[0]);
+    }
+
+    drawExportGroups();
+    exportChanged();
+}
+
+function exportCourseMatches(course, needle) {
+    if (!needle) {
+        return true;
+    }
+    return [course.courseCode, course.courseTopic, course.departmentLabel, course.stream,
+        course.year, course.courseType].some((part) =>
+        String(part || "").toLowerCase().includes(needle));
+}
+
+function visibleExportCourses() {
+    const needle = $("exportSearch").value.trim().toLowerCase();
+    return exportCourses.filter((c) => exportCourseMatches(c, needle));
+}
+
+/** The selection changed: redraw what depends on it. */
+function exportChanged() {
+
+    // A group can only total courses that are on the sheet, so codes no longer ticked go.
+    const codes = new Set(exportCourses.filter((c) => exportChosen.has(c.courseId))
+        .map((c) => c.courseCode));
+    exportGroups.forEach((group) => {
+        Array.from(group.codes).forEach((code) => {
+            if (!codes.has(code)) {
+                group.codes.delete(code);
+            }
+        });
+    });
+
+    drawExportCourses();
+    drawExportGroups();
+    exportSummary();
+}
+
+/** A box ticked, cleared or part-ticked by how many of {@code courses} are chosen. */
+function sectionBox(courses) {
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const chosen = courses.filter((c) => exportChosen.has(c.courseId)).length;
+    box.checked = chosen > 0 && chosen === courses.length;
+    box.indeterminate = chosen > 0 && chosen < courses.length;
+    box.setAttribute("aria-label", "Select every course in this section");
+
+    // Inside a summary, a click would also open or close the section.
+    box.addEventListener("click", (event) => event.stopPropagation());
+    box.addEventListener("change", () => {
+        const all = chosen < courses.length;
+        courses.forEach((c) => all ? exportChosen.add(c.courseId)
+            : exportChosen.delete(c.courseId));
+        exportChanged();
+    });
+    return box;
+}
+
+function sectionSummary(title, courses) {
+
+    const summary = document.createElement("summary");
+    const name = document.createElement("span");
+    name.textContent = title;
+    const count = document.createElement("span");
+    count.className = "count";
+    const chosen = courses.filter((c) => exportChosen.has(c.courseId)).length;
+    count.textContent = chosen + " of " + courses.length + " selected";
+    summary.append(sectionBox(courses), name, count);
+    return summary;
+}
+
+/**
+ * The courses as a table per department, the year a column of it. The server sends them in
+ * department, year, code order, so a department's rows come out already sorted by year.
+ */
+function drawExportCourses() {
+
+    const list = $("exportCourses");
+    list.textContent = "";
+
+    const needle = $("exportSearch").value.trim().toLowerCase();
+    const visible = visibleExportCourses();
+
+    const note = $("exportNoCourses");
+    note.hidden = visible.length > 0;
+    note.textContent = exportCourses.length === 0
+        ? "No courses for you to export in this session."
+        : "No courses match that search.";
+    list.hidden = visible.length === 0;
+
+    const departments = [];
+    visible.forEach((course) => {
+        let dept = departments[departments.length - 1];
+        if (!dept || dept.key !== course.department) {
+            dept = {key: course.department, label: course.departmentLabel, courses: []};
+            departments.push(dept);
+        }
+        dept.courses.push(course);
+    });
+
+    departments.forEach((dept) => {
+
+        const block = document.createElement("details");
+        block.className = "dept";
+        // While searching every match is shown, which a closed section would hide.
+        block.open = !!needle || exportOpen.has(dept.key);
+        block.addEventListener("toggle", () => {
+            if (!needle) {
+                block.open ? exportOpen.add(dept.key) : exportOpen.delete(dept.key);
+            }
+        });
+        block.appendChild(sectionSummary(dept.label || "No department", dept.courses));
+
+        const table = document.createElement("table");
+        const head = document.createElement("tr");
+        ["", "Code", "Topic", "Year", "Stream", "Type"].forEach((title) => {
+            const th = document.createElement("th");
+            th.textContent = title;
+            head.appendChild(th);
+        });
+        const thead = document.createElement("thead");
+        thead.appendChild(head);
+        const tbody = document.createElement("tbody");
+
+        dept.courses.forEach((course) => {
+
+            const row = document.createElement("tr");
+            row.classList.toggle("chosen", exportChosen.has(course.courseId));
+
+            const pick = document.createElement("td");
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = exportChosen.has(course.courseId);
+            box.setAttribute("aria-label", "Include " + course.courseCode);
+            box.addEventListener("change", () => {
+                box.checked ? exportChosen.add(course.courseId)
+                    : exportChosen.delete(course.courseId);
+                exportChanged();
+            });
+            pick.appendChild(box);
+            row.appendChild(pick);
+
+            [course.courseCode, course.courseTopic + (course.discontinued ? " (discontinued)" : ""),
+                course.year, course.stream, course.courseType].forEach((value, at) => {
+                const td = document.createElement("td");
+                td.textContent = value || "";
+                if (at === 0) {
+                    td.className = "code";
+                }
+                row.appendChild(td);
+            });
+
+            // The whole row is the target, not only the small box.
+            row.addEventListener("click", (event) => {
+                if (event.target !== box) {
+                    box.click();
+                }
+            });
+
+            tbody.appendChild(row);
+        });
+
+        table.append(thead, tbody);
+        const scroll = document.createElement("div");
+        scroll.className = "scroll";
+        scroll.appendChild(table);
+        block.appendChild(scroll);
+        list.appendChild(block);
+    });
+}
+
+/**
+ * The group cards. A group picks from the courses ticked above, and from nothing else: with
+ * nothing ticked the export covers every course, but a group is a deliberate few.
+ */
+function drawExportGroups() {
+
+    const holder = $("exportGroups");
+    holder.textContent = "";
+
+    const inScope = exportCourses.filter((c) => exportChosen.has(c.courseId));
+
+    exportGroups.forEach((group, at) => {
+
+        const card = document.createElement("div");
+        card.className = "group";
+
+        const row = document.createElement("div");
+        row.className = "row";
+        const nameWrap = document.createElement("div");
+        const nameLabel = document.createElement("label");
+        nameLabel.textContent = "Group name";
+        const name = document.createElement("input");
+        name.value = group.name;
+        name.addEventListener("input", () => {
+            group.name = name.value;
+            exportSummary();
+        });
+        nameLabel.htmlFor = name.id = "exportGroupName" + at;
+        nameWrap.append(nameLabel, name);
+
+        const removeWrap = document.createElement("div");
+        removeWrap.className = "fixed";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger";
+        remove.textContent = "Remove";
+        remove.addEventListener("click", () => {
+            exportGroups.splice(at, 1);
+            drawExportGroups();
+            exportSummary();
+        });
+        removeWrap.appendChild(remove);
+        row.append(nameWrap, removeWrap);
+        card.appendChild(row);
+
+        if (inScope.length === 0) {
+            const none = document.createElement("p");
+            none.className = "note";
+            none.textContent = "Select some courses above first.";
+            card.appendChild(none);
+        } else {
+            const checks = document.createElement("div");
+            checks.className = "checks";
+            // By code, as the sheet is: two courses sharing a code are one column pair there.
+            Array.from(new Set(inScope.map((c) => c.courseCode))).forEach((code) => {
+                const label = document.createElement("label");
+                const box = document.createElement("input");
+                box.type = "checkbox";
+                box.checked = group.codes.has(code);
+                box.addEventListener("change", () => {
+                    box.checked ? group.codes.add(code) : group.codes.delete(code);
+                    exportSummary();
+                });
+                label.append(box, document.createTextNode(code));
+                checks.appendChild(label);
+            });
+            card.appendChild(checks);
+        }
+
+        holder.appendChild(card);
+    });
+}
+
+/** What the export will contain, restated before it is run, in the sheet's own words. */
+function exportSummary() {
+
+    const year = session($("exportSession").value);
+    const lines = [year === null ? "No session chosen" : "Session: " + sessionLabel(year)];
+
+    const from = $("exportFrom").value;
+    const to = $("exportTo").value;
+    const parts = [];
+
+    if (from || to) {
+        parts.push("Dates: " + (from || "start of session") + " to " + (to || "end of session"));
+    }
+    if (exportChosen.size > 0) {
+        parts.push("Courses: " + exportChosen.size + " selected");
+    }
+    if (exportDivisions.size > 0) {
+        parts.push("Divisions: " + DIVISIONS.filter((d) => exportDivisions.has(d)).join(", "));
+    }
+    lines.push(parts.length ? parts.join("; ") : "All courses and students for the session");
+
+    const usable = exportGroups.filter((g) => g.codes.size > 0).length;
+    if (usable > 0) {
+        lines.push(usable === 1 ? "1 extra sheet for the group"
+            : usable + " extra sheets, one per group");
+    }
+
+    const threshold = $("exportThreshold").value;
+    lines.push(threshold ? "Shading students below " + threshold + "%"
+        : "No defaulter shading");
+
+    $("exportSummary").textContent = lines.join("\n");
+    $("exportRun").disabled = year === null;
+}
+
+function plural(n, one, many) {
+    return n + " " + (n === 1 ? one : many);
+}
+
+async function runExport() {
+
+    clearSay();
+
+    const year = session($("exportSession").value);
+    if (year === null) {
+        return;
+    }
+
+    const from = $("exportFrom").value || null;
+    const to = $("exportTo").value || null;
+
+    if (from && to && to < from) {
+        say("The 'to' date is before the 'from' date.", false);
+        return;
+    }
+
+    const threshold = $("exportThreshold").value;
+    const body = {
+        academicYear: year,
+        courses: Array.from(exportChosen),
+        divisions: DIVISIONS.filter((d) => exportDivisions.has(d)),
+        from: from,
+        to: to,
+        threshold: threshold ? Number(threshold) : null,
+        // Empty groups would be empty sheets; dropped, as the phone drops them.
+        groups: exportGroups.filter((g) => g.codes.size > 0)
+            .map((g) => ({name: g.name, courseCodes: Array.from(g.codes)})),
+    };
+
+    const button = $("exportRun");
+    button.disabled = true;
+    $("exportRunning").hidden = false;
+
+    try {
+        const response = await fetch("/api/v1/export/workbook", {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+            body: JSON.stringify(body),
+        });
+
+        if (!response.ok) {
+            await jsonReply(response, "/export/workbook");
+        }
+
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const named = /filename="?([^";]+)"?/.exec(disposition);
+
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = named ? named[1] : "attendance-" + sessionLabel(year) + ".ods";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+
+        const students = Number(response.headers.get("X-Export-Students") || 0);
+        const courses = Number(response.headers.get("X-Export-Courses") || 0);
+        const defaulters = Number(response.headers.get("X-Export-Defaulters") || 0);
+
+        say("Exported " + plural(students, "student", "students") + " across "
+            + plural(courses, "course", "courses") + "."
+            + (body.threshold === null ? "" : " " + defaulters
+                + (defaulters === 1 ? " is" : " are") + " below the threshold and shaded."),
+            true);
+
+    } catch (e) {
+        say(e.message, false);
+
+    } finally {
+        $("exportRunning").hidden = true;
+        exportSummary();
+    }
+}
 
 // ── Opening the page ─────────────────────────────────────────────────
 
